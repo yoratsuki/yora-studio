@@ -1,24 +1,37 @@
-# Local user data & autosave
+# Data pribadi, auth, & autosave lokal
+config.json
 autosave_project.json
 youtube_auth.json
-config.json
+chrome-profile/
 *.log
 
-# User media, exports, downloads & custom fonts
-exports/*
-!exports/.gitkeep
-media/*
-!media/.gitkeep
-downloads/*
-!downloads/.gitkeep
-import_panels/*
-!import_panels/.gitkeep
-cache_import/*
-!cache_import/.gitkeep
+# Media, exports, cache, & folder user
+media/
+exports/
+hd_cache/
+import_panels/
+saves/
+backups/
+downloads/
+cache_import/
+
+# File media & sementara berukuran besar
+*.mp4
+*.mkv
+*.wav
+*.m4a
+*.h264
+
+# Binary, model AI, & font lokal (tetap simpan struktur folder via .gitkeep)
+tools/*
+!tools/.gitkeep
+whisper/*
+!whisper/.gitkeep
 fonts/*
 !fonts/.gitkeep
 
-# OS & Node artifacts
+# OS, shortcut, & Node artifacts
 node_modules/
+*.lnk
 .DS_Store
 Thumbs.db
