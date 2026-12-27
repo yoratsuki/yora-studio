@@ -1,10 +1,10 @@
 <div align="center">
 
-# 🎬 Yora Studio (v5.2.0)
+# 🎬 Yora Studio (v5.3.0)
 
 **Editor video lokal ringan (zero-dependency Node.js + WebCodecs GPU + FFmpeg) khusus untuk workflow konten manga Shorts (9:16) dan Long-form (16:9).**
 
-![Version](https://img.shields.io/badge/version-v5.2.0-38BDF8?style=for-the-badge)
+![Version](https://img.shields.io/badge/version-v5.3.0-38BDF8?style=for-the-badge)
 ![Engine](https://img.shields.io/badge/Render-WebCodecs_GPU_+_FFmpeg-0B132B?style=for-the-badge)
 ![Runtime](https://img.shields.io/badge/Node.js-18+-10b981?style=for-the-badge&logo=node.js&logoColor=white)
 ![License](https://img.shields.io/badge/license-MIT-f59e0b?style=for-the-badge)
@@ -36,7 +36,8 @@ Yora Studio dirancang **menyatu dengan Yora Reader** (`yora-manga-reader`):
 - **Import Video & Extract Audio**:
   - Masukkan klip video (`.mp4` / `.webm` / `.mov` / `.mkv`) langsung ke timeline, lengkap dengan kontrol volume, mute, dan **Pisahkan Audio (Extract)**.
   - Optimasi seek 60 FPS & snapshot frame penuh agar video resolusi tinggi bebas kelap-kelip hitam saat export.
-- **Keyframe, Animasi, & Censor**: Transform langsung di canvas (drag, scale, rotate), easing curves, micro-shake, delay zoom, cover pop-up, Fade In/Out, watermark, dan sensor (Blur/Mosaic/Cloud).
+- **Keyframe, Preset Curves Ala CapCut, & Custom Bezier Graph Editor**: Grid visual 14 kurva (`None` = `Linear`, `Ease`, `Cubic`, `Circular`, `Rebound`), kurva **per segmen keyframe**, dan grafik interaktif tarik 2 handle Bezier (`P1`, `P2`) dengan dukungan overshoot.
+- **Animasi & Censor**: Transform langsung di canvas (drag, scale, rotate), micro-shake, delay zoom, cover pop-up, Fade In/Out, watermark, dan sensor (Blur/Mosaic/Cloud).
 - **Auto-Subtitle (Whisper Lokal) & AI Panel HD (`Waifu2x` / `Real-CUGAN`)**: 100% lokal/offline di PC.
 
 ## 🚀 Kebutuhan & Cara Setup

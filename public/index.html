@@ -5,12 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Yora Studio</title>
   <link rel="icon" type="image/x-icon" href="favicon.ico" />
-  <link rel="stylesheet" href="style.css?v=520" />
+  <link rel="stylesheet" href="style.css?v=530" />
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
-      <span class="logo">🎬 Yora Studio <small style="color:#22d3ee;font-weight:600">v5.2.0</small></span>
+      <span class="logo">🎬 Yora Studio <small style="color:#22d3ee;font-weight:600">v5.3.0</small></span>
       <div class="ratio-switch">
         <button id="ratio916" class="ratio-btn active">9:16</button>
         <button id="ratio169" class="ratio-btn">16:9</button>
@@ -222,12 +222,16 @@
               <button class="btn tiny" data-motion="zoom-in">Zoom In</button>
               <button class="btn tiny" data-motion="zoom-out">Zoom Out</button>
             </div>
-            <div class="row-kf-ctrl">
-              <label class="select-row" style="flex:1">
-                <span>Kurva Gerak</span>
-                <select id="curveSelect"></select>
-              </label>
-              <button id="clearKfBtn" class="btn tiny danger" style="align-self:flex-end;height:28px">Reset KF</button>
+            <div class="row-kf-ctrl curve-kf-stack">
+              <div class="curve-ctrl-head">
+                <span class="curve-ctrl-lbl">Kurva Gerak</span>
+                <button id="clearKfBtn" class="btn tiny danger" style="height:22px;padding:0 7px">Reset KF</button>
+              </div>
+              <button id="openCurveModalBtn" type="button" class="curve-trigger-btn" title="Buka Preset Curves &amp; Custom Graph Editor ala CapCut">
+                <span id="curveTriggerIcon" class="curve-trigger-icon"></span>
+                <span id="curveTriggerLabel" class="curve-trigger-label">Ease</span>
+                <span id="curveTriggerScope" class="curve-trigger-scope">Semua</span>
+              </button>
             </div>
             <div id="kfList" class="kf-list"></div>
           </div>
@@ -745,9 +749,88 @@
   </div>
 
   
-  <script src="curves.js?v=520"></script>
-  <script src="renderer.js?v=520"></script>
-  <script src="app.js?v=520"></script>
+  <!-- Curve Editor Modal (Preset Curves + Custom Bezier Graph ala CapCut) -->
+  <div id="curveModal" class="modal-backdrop" hidden>
+    <div class="export-box curve-modal-box">
+      <div class="curve-modal-head">
+        <div>
+          <h3>📈 Kurva Gerak</h3>
+          <span id="curveTargetBadge" class="curve-target-badge">Seluruh Klip</span>
+        </div>
+        <button id="curveCloseBtn" type="button" class="btn tiny icon-btn" title="Tutup">✕</button>
+      </div>
+
+      <div class="sub-tabs curve-tabs">
+        <button type="button" class="sub-tab-btn curve-tab-btn active" data-curvetab="presets">✨ Presets</button>
+        <button type="button" class="sub-tab-btn curve-tab-btn" data-curvetab="custom">🎛️ Custom</button>
+      </div>
+
+      <div id="curveTabPresets" class="curve-tab-pane">
+        <div id="curvePresetGrid" class="curve-grid"></div>
+        <div class="curve-hint">Arahkan mouse ke kartu buat lihat preview geraknya. <b>None</b> = gerak lurus (Linear).</div>
+      </div>
+
+      <div id="curveTabCustom" class="curve-tab-pane" hidden>
+        <div class="curve-custom-layout">
+          <div class="bezier-stage-wrap">
+            <svg id="bezierSvg" class="bezier-svg" viewBox="0 0 260 220" aria-label="Custom Bezier Graph Editor">
+              <rect x="0" y="0" width="260" height="220" rx="8" fill="#070d1f" />
+              <!-- Grid referensi (area plot: x 24..236, y=1.0 -> 58, y=0.0 -> 162, overshoot -> 6..214) -->
+              <line x1="24" y1="58" x2="236" y2="58" stroke="rgba(148,163,184,0.35)" stroke-dasharray="4 4" />
+              <line x1="24" y1="110" x2="236" y2="110" stroke="rgba(148,163,184,0.16)" stroke-dasharray="3 4" />
+              <line x1="24" y1="162" x2="236" y2="162" stroke="rgba(148,163,184,0.35)" stroke-dasharray="4 4" />
+              <line x1="24" y1="162" x2="24" y2="58" stroke="rgba(148,163,184,0.28)" />
+              <line x1="236" y1="162" x2="236" y2="58" stroke="rgba(148,163,184,0.28)" />
+              <text x="4" y="61" fill="#64748b" font-size="9">100</text>
+              <text x="12" y="165" fill="#64748b" font-size="9">0</text>
+              <!-- Garis diagonal Linear pembanding -->
+              <line x1="24" y1="162" x2="236" y2="58" stroke="rgba(148,163,184,0.18)" stroke-dasharray="2 3" />
+              <!-- Garis tangen handle P1 & P2 -->
+              <line id="bezierLine1" x1="24" y1="162" x2="118" y2="156" stroke="rgba(56,189,248,0.6)" stroke-width="1.5" />
+              <line id="bezierLine2" x1="236" y1="58" x2="140" y2="63" stroke="rgba(56,189,248,0.6)" stroke-width="1.5" />
+              <!-- Kurva hasil -->
+              <path id="bezierCurvePath" d="" fill="none" stroke="#38BDF8" stroke-width="3" stroke-linecap="round" />
+              <!-- Titik awal & akhir tetap -->
+              <circle cx="24" cy="162" r="4" fill="#94a3b8" />
+              <circle cx="236" cy="58" r="4" fill="#94a3b8" />
+              <!-- Handle interaktif -->
+              <circle id="bezierHandle1" class="bezier-handle" cx="118" cy="156" r="9" />
+              <circle id="bezierHandle2" class="bezier-handle" cx="140" cy="63" r="9" />
+            </svg>
+          </div>
+          <div class="curve-custom-side">
+            <div class="curve-preview-box">
+              <div class="curve-preview-track">
+                <div class="curve-preview-end top"></div>
+                <div id="curvePreviewBall" class="curve-preview-ball"></div>
+                <div class="curve-preview-end bottom"></div>
+              </div>
+              <span class="curve-preview-cap">Preview</span>
+            </div>
+            <div id="bezierCoords" class="bezier-coords">P1(0.45, 0.05) · P2(0.55, 0.95)</div>
+            <button id="bezierLoadPresetBtn" type="button" class="btn tiny">↺ Muat dari Preset</button>
+            <button id="bezierResetLinearBtn" type="button" class="btn tiny">／ Reset Linear</button>
+          </div>
+        </div>
+        <div class="curve-hint">Tarik 2 titik biru buat atur kecepatan bebas (mendukung overshoot / mantul di atas 100 atau di bawah 0).</div>
+      </div>
+
+      <div class="curve-modal-footer">
+        <label class="toggle-row curve-apply-all-row">
+          <input id="curveApplyAllChk" type="checkbox" checked />
+          <span>Terapkan ke semua segmen</span>
+        </label>
+        <div class="curve-footer-btns">
+          <button id="curveCancelBtn" type="button" class="btn small">Batal</button>
+          <button id="curveApplyBtn" type="button" class="btn primary small">✓ Terapkan</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="curves.js?v=530"></script>
+  <script src="renderer.js?v=530"></script>
+  <script src="app.js?v=530"></script>
   <!-- Global Drag & Drop Overlay (Gambar & Audio langsung dari PC) -->
   <div id="dropOverlay" class="drop-overlay" hidden>
     <div class="drop-box">

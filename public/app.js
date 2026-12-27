@@ -96,9 +96,14 @@ const imageInspector = document.getElementById("imageInspector");
 const textInspector = document.getElementById("textInspector");
 const audioInspector = document.getElementById("audioInspector");
 
-const curveSelect = document.getElementById("curveSelect");
+const openCurveModalBtn = document.getElementById("openCurveModalBtn");
+const curveTriggerIcon = document.getElementById("curveTriggerIcon");
+const curveTriggerLabel = document.getElementById("curveTriggerLabel");
+const curveTriggerScope = document.getElementById("curveTriggerScope");
+const curveModal = document.getElementById("curveModal");
 const fontSelect = document.getElementById("fontSelect");
 const toastEl = document.getElementById("toast");
+let selectedKfIdx = null; // Indeks keyframe tujuan (sorted) untuk edit kurva per segmen
 
 function uid() {
   return Math.random().toString(36).slice(2, 10);
@@ -194,14 +199,54 @@ function formatTime(sec) {
   return `${String(m).padStart(2, "0")}:${r}`;
 }
 
-// Isi dropdown 13 Preset Curves ala CapCut
-for (const name of window.YoraCurves.NAMES) {
-  const opt = document.createElement("option");
-  opt.value = name;
-  opt.textContent = name;
-  curveSelect.appendChild(opt);
+// Helper mini SVG kurva (dipakai tombol trigger & 14 kartu preset ala CapCut)
+function buildCurveSvgMarkup(name, customBezier = null, opts = {}) {
+  const { width = 58, height = 46, padX = 7, padY = 9, stroke = "#f8fafc", strokeWidth = 2.2, showGuides = true, withDot = false } = opts;
+  if (name === "None" && showGuides) {
+    return `<svg class="curve-card-svg" viewBox="0 0 ${width} ${height}" aria-hidden="true">
+      <circle cx="${width / 2}" cy="${height / 2}" r="12" fill="none" stroke="#94a3b8" stroke-width="2.4" />
+      <line x1="${width / 2 - 8.5}" y1="${height / 2 - 8.5}" x2="${width / 2 + 8.5}" y2="${height / 2 + 8.5}" stroke="#94a3b8" stroke-width="2.4" stroke-linecap="round" />
+    </svg>`;
+  }
+  const plotW = width - padX * 2;
+  const plotH = height - padY * 2;
+  const pts = window.YoraCurves.sampleCurve(name, customBezier, 32);
+  const poly = pts.map(p => `${(padX + p.t * plotW).toFixed(1)},${(height - padY - p.y * plotH).toFixed(1)}`).join(" ");
+  const guides = showGuides
+    ? `<line x1="${padX}" y1="${padY}" x2="${width - padX}" y2="${padY}" stroke="rgba(148,163,184,0.22)" stroke-dasharray="2 2" />
+       <line x1="${padX}" y1="${height / 2}" x2="${width - padX}" y2="${height / 2}" stroke="rgba(148,163,184,0.14)" stroke-dasharray="2 2" />
+       <line x1="${padX}" y1="${height - padY}" x2="${width - padX}" y2="${height - padY}" stroke="rgba(148,163,184,0.22)" stroke-dasharray="2 2" />`
+    : "";
+  const dot = withDot ? `<circle class="curve-anim-dot" cx="${padX}" cy="${height - padY}" r="2.8" fill="#38BDF8" opacity="0" />` : "";
+  return `<svg class="${showGuides ? "curve-card-svg" : ""}" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" aria-hidden="true">${guides}<polyline points="${poly}" fill="none" stroke="${stroke}" stroke-width="${strokeWidth}" stroke-linecap="round" stroke-linejoin="round" />${dot}</svg>`;
 }
-curveSelect.value = "Ease";
+
+function getActiveCurveInfo(clip) {
+  if (!clip) return { curve: "Ease", customBezier: null, scopeLabel: "Semua", targetIdx: null, sortedKfs: [] };
+  const sortedKfs = (clip.keyframes || []).slice().sort((a, b) => a.time - b.time);
+  const canSeg = sortedKfs.length >= 2 && selectedKfIdx !== null && selectedKfIdx >= 1 && selectedKfIdx < sortedKfs.length;
+  if (canSeg) {
+    const kf = sortedKfs[selectedKfIdx];
+    const cName = kf.curve || clip.curve || "Ease";
+    const cBez = cName === "Custom" ? (Array.isArray(kf.customBezier) ? kf.customBezier : clip.customBezier || [0.445, 0.05, 0.55, 0.95]) : null;
+    return { curve: cName, customBezier: cBez, scopeLabel: `KF ${selectedKfIdx}→${selectedKfIdx + 1}`, targetIdx: selectedKfIdx, sortedKfs };
+  }
+  const cName = clip.curve || "Ease";
+  const cBez = cName === "Custom" ? (Array.isArray(clip.customBezier) ? clip.customBezier : [0.445, 0.05, 0.55, 0.95]) : null;
+  return { curve: cName, customBezier: cBez, scopeLabel: "Semua", targetIdx: null, sortedKfs };
+}
+
+function syncCurveTrigger(clip) {
+  if (!openCurveModalBtn) return;
+  const info = getActiveCurveInfo(clip);
+  if (curveTriggerIcon) {
+    curveTriggerIcon.innerHTML = buildCurveSvgMarkup(info.curve, info.customBezier, {
+      width: 24, height: 18, padX: 2, padY: 4, stroke: "#38BDF8", strokeWidth: 2, showGuides: false
+    });
+  }
+  if (curveTriggerLabel) curveTriggerLabel.textContent = info.curve;
+  if (curveTriggerScope) curveTriggerScope.textContent = info.scopeLabel;
+}
 
 // --- Tabs Kiri ---
 document.querySelectorAll(".tab-btn").forEach(btn => {
@@ -1351,6 +1396,9 @@ function setMultiTextSelection(ids, primaryId = null) {
 }
 
 function selectClip(type, id, skipRender = false) {
+  if (!selected || selected.type !== type || selected.id !== id) {
+    selectedKfIdx = null;
+  }
   selected = id ? { type, id } : null;
   clearAllMultiSelection();
   if (id) {
@@ -1439,7 +1487,7 @@ function syncInspector() {
     document.getElementById("rotateSlider").value = Number(tr.rotate.toFixed(1));
     document.getElementById("rotateNum").value = Number(tr.rotate.toFixed(1));
     if (quickMirrorBtn) quickMirrorBtn.classList.toggle("active-toggle", Boolean(clip.mirror));
-    curveSelect.value = clip.curve || "Ease";
+    syncCurveTrigger(clip);
 
     document.getElementById("microShakeChk").checked = Boolean(clip.microShake);
     document.getElementById("microShakeSlider").value = clip.microShakeIntensity ?? 1.0;
@@ -1492,19 +1540,52 @@ function syncInspector() {
 
     const kfList = document.getElementById("kfList");
     kfList.innerHTML = "";
-    (clip.keyframes || []).sort((a, b) => a.time - b.time).forEach((kf, idx) => {
-      const chip = document.createElement("span");
-      chip.className = "kf-chip";
-      chip.textContent = `◆ ${kf.time.toFixed(2)}s (${kf.curve || clip.curve}) ×`;
-      chip.title = "Klik untuk hapus keyframe ini";
-      chip.addEventListener("click", () => {
-        clip.keyframes.splice(idx, 1);
-        syncInspector();
-        renderTimeline();
-        renderPreview();
+    if (Array.isArray(clip.keyframes) && clip.keyframes.length > 0) {
+      clip.keyframes.sort((a, b) => a.time - b.time);
+      if (selectedKfIdx !== null && (selectedKfIdx < 0 || selectedKfIdx >= clip.keyframes.length)) {
+        selectedKfIdx = null;
+      }
+      clip.keyframes.forEach((kf, idx) => {
+        const chip = document.createElement("div");
+        const isActive = selectedKfIdx === idx;
+        chip.className = "kf-chip" + (isActive ? " active" : "");
+        const lbl = document.createElement("span");
+        const curveTxt = idx === 0 ? "Awal" : (kf.curve || clip.curve || "Ease");
+        lbl.textContent = `◆ ${kf.time.toFixed(2)}s · ${curveTxt}`;
+        chip.title = idx === 0
+          ? "Keyframe awal (klik untuk lompat ke posisi ini)"
+          : `Klik untuk pilih & atur kurva segmen KF ${idx} → ${idx + 1}`;
+        chip.addEventListener("click", () => {
+          selectedKfIdx = idx >= 1 ? idx : null;
+          currentTime = Number((clip.start + kf.time).toFixed(2));
+          updatePlayheadUI();
+          syncInspector();
+          renderPreview();
+        });
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "kf-del";
+        delBtn.textContent = "×";
+        delBtn.title = "Hapus keyframe ini";
+        delBtn.addEventListener("click", ev => {
+          ev.stopPropagation();
+          pushUndo();
+          const rmIdx = clip.keyframes.indexOf(kf);
+          if (rmIdx >= 0) clip.keyframes.splice(rmIdx, 1);
+          if (selectedKfIdx === idx || clip.keyframes.length < 2) selectedKfIdx = null;
+          else if (selectedKfIdx !== null && idx < selectedKfIdx) selectedKfIdx -= 1;
+          syncInspector();
+          renderTimeline();
+          renderPreview();
+        });
+        chip.appendChild(lbl);
+        chip.appendChild(delBtn);
+        kfList.appendChild(chip);
       });
-      kfList.appendChild(chip);
-    });
+    } else {
+      selectedKfIdx = null;
+    }
+    syncCurveTrigger(clip);
 
     const censorList = document.getElementById("censorList");
     censorList.innerHTML = "";
@@ -1630,6 +1711,7 @@ function updateImageTransform(patch) {
       Object.assign(existing, patch);
     } else {
       const cur = window.YoraCurves.interpolateClipTransform(clip, localT);
+      const activeCurve = clip.curve || "Ease";
       const newKf = {
         time: localT,
         scaleX: cur.scaleX,
@@ -1637,7 +1719,8 @@ function updateImageTransform(patch) {
         posX: cur.posX,
         posY: cur.posY,
         rotate: cur.rotate,
-        curve: clip.curve || "Ease",
+        curve: activeCurve,
+        ...(activeCurve === "Custom" && Array.isArray(clip.customBezier) ? { customBezier: [...clip.customBezier] } : {}),
         ...patch
       };
       clip.keyframes.push(newKf);
@@ -1655,6 +1738,7 @@ function setKeyframeAtPlayhead() {
   if (!clip || selected.type !== "image") return;
   const localT = Number(Math.max(0, Math.min(clip.duration, currentTime - clip.start)).toFixed(2));
   const cur = window.YoraCurves.interpolateClipTransform(clip, localT);
+  const activeCurve = clip.curve || "Ease";
   const kf = {
     time: localT,
     scaleX: Number(document.getElementById("scaleNum").value) || cur.scaleX,
@@ -1664,7 +1748,8 @@ function setKeyframeAtPlayhead() {
     posX: Number(document.getElementById("posXInput").value) || 0,
     posY: Number(document.getElementById("posYInput").value) || 0,
     rotate: Number(document.getElementById("rotateNum").value) || 0,
-    curve: curveSelect.value || "Ease"
+    curve: activeCurve,
+    ...(activeCurve === "Custom" && Array.isArray(clip.customBezier) ? { customBezier: [...clip.customBezier] } : {})
   };
   pushUndo();
   clip.keyframes = (clip.keyframes || []).filter(k => Math.abs(k.time - localT) > 0.05);
@@ -1778,14 +1863,366 @@ document.getElementById("clearKfBtn").addEventListener("click", () => {
   const c = getSelectedClip(); if (!c) return;
   pushUndo();
   c.keyframes = [];
+  selectedKfIdx = null;
   syncInspector(); renderTimeline(); renderPreview();
 });
-curveSelect.addEventListener("change", () => {
-  const c = getSelectedClip(); if (!c) return;
-  c.curve = curveSelect.value;
-  (c.keyframes || []).forEach(k => { k.curve = curveSelect.value; });
-  syncInspector(); renderPreview();
+
+// --- Curve Editor Modal (14 Preset Curves SVG + Custom Bezier Graph Editor ala CapCut) ---
+const curveCloseBtn = document.getElementById("curveCloseBtn");
+const curveCancelBtn = document.getElementById("curveCancelBtn");
+const curveApplyBtn = document.getElementById("curveApplyBtn");
+const curveApplyAllChk = document.getElementById("curveApplyAllChk");
+const curveTargetBadge = document.getElementById("curveTargetBadge");
+const curvePresetGrid = document.getElementById("curvePresetGrid");
+const curveTabPresets = document.getElementById("curveTabPresets");
+const curveTabCustom = document.getElementById("curveTabCustom");
+const bezierSvg = document.getElementById("bezierSvg");
+const bezierLine1 = document.getElementById("bezierLine1");
+const bezierLine2 = document.getElementById("bezierLine2");
+const bezierCurvePath = document.getElementById("bezierCurvePath");
+const bezierHandle1 = document.getElementById("bezierHandle1");
+const bezierHandle2 = document.getElementById("bezierHandle2");
+const bezierCoords = document.getElementById("bezierCoords");
+const bezierLoadPresetBtn = document.getElementById("bezierLoadPresetBtn");
+const bezierResetLinearBtn = document.getElementById("bezierResetLinearBtn");
+const curvePreviewBall = document.getElementById("curvePreviewBall");
+
+const BZ_X0 = 24, BZ_W = 212, BZ_Y0 = 162, BZ_H = 104;
+let curveState = {
+  open: false,
+  tab: "presets",
+  draftCurve: "Ease",
+  draftBezier: [0.445, 0.05, 0.55, 0.95],
+  lastPreset: "Ease",
+  targetIdx: null,
+  clipId: null,
+  snapshot: null
+};
+let presetHoverRaf = 0;
+let customBallRaf = 0;
+
+function stopPresetHoverPreview() {
+  if (presetHoverRaf) { cancelAnimationFrame(presetHoverRaf); presetHoverRaf = 0; }
+  if (curvePresetGrid) {
+    curvePresetGrid.querySelectorAll(".curve-anim-dot").forEach(d => d.setAttribute("opacity", "0"));
+  }
+}
+
+function startPresetHoverPreview(card, name) {
+  stopPresetHoverPreview();
+  const dot = card.querySelector(".curve-anim-dot");
+  if (!dot) return;
+  const width = 58, height = 46, padX = 7, padY = 9;
+  const plotW = width - padX * 2, plotH = height - padY * 2;
+  const tStart = performance.now();
+  const tick = (now) => {
+    if (!curveState.open || curveState.tab !== "presets") { stopPresetHoverPreview(); return; }
+    const cycle = ((now - tStart) % 1300) / 1300;
+    const t = Math.min(1, cycle / 0.78);
+    const y = window.YoraCurves.ease(name, t);
+    dot.setAttribute("cx", (padX + t * plotW).toFixed(1));
+    dot.setAttribute("cy", (height - padY - y * plotH).toFixed(1));
+    dot.setAttribute("opacity", cycle > 0.92 ? "0.25" : "1");
+    presetHoverRaf = requestAnimationFrame(tick);
+  };
+  presetHoverRaf = requestAnimationFrame(tick);
+}
+
+function stopCustomBallPreview() {
+  if (customBallRaf) { cancelAnimationFrame(customBallRaf); customBallRaf = 0; }
+}
+
+function startCustomBallPreview() {
+  stopCustomBallPreview();
+  if (!curvePreviewBall) return;
+  const tStart = performance.now();
+  const tick = (now) => {
+    if (!curveState.open || curveState.tab !== "custom") { stopCustomBallPreview(); return; }
+    const cycle = ((now - tStart) % 1500) / 1500;
+    const t = Math.min(1, cycle / 0.72);
+    const y = window.YoraCurves.evalCubicBezier(
+      curveState.draftBezier[0], curveState.draftBezier[1],
+      curveState.draftBezier[2], curveState.draftBezier[3], t
+    );
+    const topPx = Math.max(-4, Math.min(92, 82 - y * 74));
+    curvePreviewBall.style.top = `${topPx.toFixed(1)}px`;
+    customBallRaf = requestAnimationFrame(tick);
+  };
+  customBallRaf = requestAnimationFrame(tick);
+}
+
+function applyCurveDraftToClip(clip, curveName, bezierArr, applyAll, targetIdx) {
+  const cleanBez = curveName === "Custom" ? window.YoraCurves.clampBezier(bezierArr) : null;
+  const kfs = Array.isArray(clip.keyframes) ? clip.keyframes.sort((a, b) => a.time - b.time) : [];
+  if (applyAll || kfs.length < 2 || targetIdx === null || targetIdx < 1 || targetIdx >= kfs.length) {
+    clip.curve = curveName;
+    if (cleanBez) clip.customBezier = [...cleanBez];
+    else delete clip.customBezier;
+    kfs.forEach(k => {
+      k.curve = curveName;
+      if (cleanBez) k.customBezier = [...cleanBez];
+      else delete k.customBezier;
+    });
+  } else {
+    const kf = kfs[targetIdx];
+    kf.curve = curveName;
+    if (cleanBez) kf.customBezier = [...cleanBez];
+    else delete kf.customBezier;
+  }
+}
+
+function restoreCurveSnapshot(clip, snap) {
+  if (!clip || !snap) return;
+  clip.curve = snap.curve;
+  if (snap.customBezier) clip.customBezier = [...snap.customBezier];
+  else delete clip.customBezier;
+  if (Array.isArray(clip.keyframes) && Array.isArray(snap.keyframes)) {
+    clip.keyframes = snap.keyframes.map(k => ({ ...k, ...(Array.isArray(k.customBezier) ? { customBezier: [...k.customBezier] } : {}) }));
+  }
+}
+
+function previewDraftOnCanvas() {
+  const clip = getSelectedClip();
+  if (!clip || selected?.type !== "image" || !curveState.snapshot) return;
+  restoreCurveSnapshot(clip, curveState.snapshot);
+  applyCurveDraftToClip(
+    clip,
+    curveState.draftCurve,
+    curveState.draftBezier,
+    Boolean(curveApplyAllChk?.checked),
+    curveState.targetIdx
+  );
+  renderPreview();
+}
+
+function updateCurveTargetBadge() {
+  if (!curveTargetBadge) return;
+  const applyAll = Boolean(curveApplyAllChk?.checked);
+  if (applyAll || curveState.targetIdx === null) {
+    curveTargetBadge.textContent = "Target: Seluruh Segmen Klip";
+  } else {
+    curveTargetBadge.textContent = `Target: Segmen KF ${curveState.targetIdx} → KF ${curveState.targetIdx + 1}`;
+  }
+}
+
+function renderCurvePresetGrid() {
+  if (!curvePresetGrid) return;
+  curvePresetGrid.innerHTML = "";
+  for (const name of window.YoraCurves.NAMES) {
+    const card = document.createElement("button");
+    card.type = "button";
+    card.className = "curve-card" + (curveState.draftCurve === name ? " active" : "");
+    card.dataset.curveName = name;
+    card.innerHTML = buildCurveSvgMarkup(name, null, {
+      width: 58, height: 46, padX: 7, padY: 9,
+      stroke: curveState.draftCurve === name ? "#38BDF8" : "#f8fafc",
+      strokeWidth: 2.3, showGuides: true, withDot: name !== "None"
+    }) + `<span class="curve-card-name">${name}</span>`;
+    card.addEventListener("mouseenter", () => {
+      if (name !== "None") startPresetHoverPreview(card, name);
+    });
+    card.addEventListener("mouseleave", stopPresetHoverPreview);
+    card.addEventListener("click", () => {
+      curveState.draftCurve = name;
+      curveState.lastPreset = name;
+      const pb = window.YoraCurves.PRESET_BEZIER?.[name];
+      if (pb) curveState.draftBezier = [...pb];
+      curvePresetGrid.querySelectorAll(".curve-card").forEach(btn => {
+        const isAct = btn.dataset.curveName === name;
+        btn.classList.toggle("active", isAct);
+        const poly = btn.querySelector("polyline");
+        if (poly) poly.setAttribute("stroke", isAct ? "#38BDF8" : "#f8fafc");
+      });
+      renderCustomBezierGraph();
+      previewDraftOnCanvas();
+    });
+    curvePresetGrid.appendChild(card);
+  }
+}
+
+function renderCustomBezierGraph() {
+  if (!bezierCurvePath || !bezierHandle1 || !bezierHandle2 || !bezierLine1 || !bezierLine2) return;
+  const [x1, y1, x2, y2] = window.YoraCurves.clampBezier(curveState.draftBezier);
+  const hx1 = BZ_X0 + x1 * BZ_W;
+  const hy1 = BZ_Y0 - y1 * BZ_H;
+  const hx2 = BZ_X0 + x2 * BZ_W;
+  const hy2 = BZ_Y0 - y2 * BZ_H;
+  bezierLine1.setAttribute("x2", hx1.toFixed(1));
+  bezierLine1.setAttribute("y2", hy1.toFixed(1));
+  bezierLine2.setAttribute("x2", hx2.toFixed(1));
+  bezierLine2.setAttribute("y2", hy2.toFixed(1));
+  bezierHandle1.setAttribute("cx", hx1.toFixed(1));
+  bezierHandle1.setAttribute("cy", hy1.toFixed(1));
+  bezierHandle2.setAttribute("cx", hx2.toFixed(1));
+  bezierHandle2.setAttribute("cy", hy2.toFixed(1));
+  const d = `M ${BZ_X0} ${BZ_Y0} C ${hx1.toFixed(1)} ${hy1.toFixed(1)}, ${hx2.toFixed(1)} ${hy2.toFixed(1)}, ${BZ_X0 + BZ_W} ${BZ_Y0 - BZ_H}`;
+  bezierCurvePath.setAttribute("d", d);
+  if (bezierCoords) {
+    bezierCoords.innerHTML = `P1(${x1.toFixed(2)}, ${y1.toFixed(2)})<br>P2(${x2.toFixed(2)}, ${y2.toFixed(2)})`;
+  }
+}
+
+function setCurveModalTab(tab) {
+  curveState.tab = tab;
+  document.querySelectorAll(".curve-tab-btn").forEach(b => {
+    b.classList.toggle("active", b.dataset.curvetab === tab);
+  });
+  if (curveTabPresets) curveTabPresets.hidden = tab !== "presets";
+  if (curveTabCustom) curveTabCustom.hidden = tab !== "custom";
+  if (tab === "custom") {
+    stopPresetHoverPreview();
+    if (curveState.draftCurve !== "Custom") {
+      const pb = window.YoraCurves.PRESET_BEZIER?.[curveState.draftCurve];
+      if (pb) curveState.draftBezier = [...pb];
+    }
+    renderCustomBezierGraph();
+    startCustomBallPreview();
+  } else {
+    stopCustomBallPreview();
+    renderCurvePresetGrid();
+  }
+}
+
+function openCurveModal() {
+  const clip = getSelectedClip();
+  if (!clip || selected?.type !== "image" || !curveModal) return;
+  const info = getActiveCurveInfo(clip);
+  curveState = {
+    open: true,
+    tab: info.curve === "Custom" ? "custom" : "presets",
+    draftCurve: info.curve,
+    draftBezier: info.customBezier
+      ? [...info.customBezier]
+      : [...(window.YoraCurves.PRESET_BEZIER?.[info.curve] || [0.445, 0.05, 0.55, 0.95])],
+    lastPreset: info.curve === "Custom" ? "Ease" : info.curve,
+    targetIdx: info.targetIdx,
+    clipId: clip.id,
+    snapshot: {
+      curve: clip.curve || "Ease",
+      customBezier: Array.isArray(clip.customBezier) ? [...clip.customBezier] : null,
+      keyframes: (clip.keyframes || []).map(k => ({
+        ...k,
+        ...(Array.isArray(k.customBezier) ? { customBezier: [...k.customBezier] } : {})
+      }))
+    }
+  };
+  if (curveApplyAllChk) {
+    curveApplyAllChk.checked = info.targetIdx === null;
+    curveApplyAllChk.disabled = info.sortedKfs.length < 2 || info.targetIdx === null;
+  }
+  updateCurveTargetBadge();
+  curveModal.hidden = false;
+  setCurveModalTab(curveState.tab);
+}
+
+function closeCurveModal(revert = true) {
+  stopPresetHoverPreview();
+  stopCustomBallPreview();
+  if (revert && curveState.snapshot && curveState.clipId) {
+    const clip = project.imageClips.find(c => c.id === curveState.clipId);
+    if (clip) {
+      restoreCurveSnapshot(clip, curveState.snapshot);
+      syncInspector();
+      renderPreview();
+    }
+  }
+  curveState.open = false;
+  curveState.snapshot = null;
+  if (curveModal) curveModal.hidden = true;
+}
+
+if (openCurveModalBtn) openCurveModalBtn.addEventListener("click", openCurveModal);
+if (curveCloseBtn) curveCloseBtn.addEventListener("click", () => closeCurveModal(true));
+if (curveCancelBtn) curveCancelBtn.addEventListener("click", () => closeCurveModal(true));
+if (curveModal) {
+  curveModal.addEventListener("click", e => {
+    if (e.target === curveModal) closeCurveModal(true);
+  });
+}
+document.querySelectorAll(".curve-tab-btn").forEach(btn => {
+  btn.addEventListener("click", () => setCurveModalTab(btn.dataset.curvetab));
 });
+if (curveApplyAllChk) {
+  curveApplyAllChk.addEventListener("change", () => {
+    updateCurveTargetBadge();
+    previewDraftOnCanvas();
+  });
+}
+if (bezierLoadPresetBtn) {
+  bezierLoadPresetBtn.addEventListener("click", () => {
+    const srcPreset = curveState.lastPreset || "Ease";
+    const pb = window.YoraCurves.PRESET_BEZIER?.[srcPreset] || [0.445, 0.05, 0.55, 0.95];
+    curveState.draftBezier = [...pb];
+    curveState.draftCurve = "Custom";
+    renderCustomBezierGraph();
+    previewDraftOnCanvas();
+    showToast(`Bentuk awal dimuat dari ${srcPreset}!`, false, 1100);
+  });
+}
+if (bezierResetLinearBtn) {
+  bezierResetLinearBtn.addEventListener("click", () => {
+    curveState.draftBezier = [0, 0, 1, 1];
+    curveState.draftCurve = "Custom";
+    renderCustomBezierGraph();
+    previewDraftOnCanvas();
+  });
+}
+if (curveApplyBtn) {
+  curveApplyBtn.addEventListener("click", () => {
+    const clip = project.imageClips.find(c => c.id === curveState.clipId);
+    if (!clip || !curveState.snapshot) return closeCurveModal(false);
+    restoreCurveSnapshot(clip, curveState.snapshot);
+    pushUndo();
+    const applyAll = Boolean(curveApplyAllChk?.checked);
+    applyCurveDraftToClip(clip, curveState.draftCurve, curveState.draftBezier, applyAll, curveState.targetIdx);
+    const label = curveState.draftCurve;
+    const scopeTxt = (applyAll || curveState.targetIdx === null) ? "seluruh segmen klip" : `segmen KF ${curveState.targetIdx}→${curveState.targetIdx + 1}`;
+    closeCurveModal(false);
+    syncInspector();
+    renderPreview();
+    showToast(`Kurva ${label} diterapkan ke ${scopeTxt}!`, false, 1500);
+  });
+}
+
+// Drag interaktif handle Bezier P1 & P2 (Pointer Events + setPointerCapture)
+function bindBezierHandleDrag(handleEl, idx) {
+  if (!handleEl || !bezierSvg) return;
+  handleEl.addEventListener("pointerdown", e => {
+    e.preventDefault();
+    e.stopPropagation();
+    handleEl.classList.add("dragging");
+    handleEl.setPointerCapture(e.pointerId);
+    const onMove = mv => {
+      const rect = bezierSvg.getBoundingClientRect();
+      const vx = ((mv.clientX - rect.left) / Math.max(1, rect.width)) * 260;
+      const vy = ((mv.clientY - rect.top) / Math.max(1, rect.height)) * 220;
+      const nx = Math.max(0, Math.min(1, (vx - BZ_X0) / BZ_W));
+      const ny = Math.max(-0.5, Math.min(1.5, (BZ_Y0 - vy) / BZ_H));
+      if (idx === 1) {
+        curveState.draftBezier[0] = Number(nx.toFixed(3));
+        curveState.draftBezier[1] = Number(ny.toFixed(3));
+      } else {
+        curveState.draftBezier[2] = Number(nx.toFixed(3));
+        curveState.draftBezier[3] = Number(ny.toFixed(3));
+      }
+      curveState.draftCurve = "Custom";
+      renderCustomBezierGraph();
+      previewDraftOnCanvas();
+    };
+    const onUp = ev => {
+      handleEl.classList.remove("dragging");
+      try { handleEl.releasePointerCapture(ev.pointerId); } catch (_) {}
+      handleEl.removeEventListener("pointermove", onMove);
+      handleEl.removeEventListener("pointerup", onUp);
+      handleEl.removeEventListener("pointercancel", onUp);
+    };
+    handleEl.addEventListener("pointermove", onMove);
+    handleEl.addEventListener("pointerup", onUp);
+    handleEl.addEventListener("pointercancel", onUp);
+  });
+}
+bindBezierHandleDrag(bezierHandle1, 1);
+bindBezierHandleDrag(bezierHandle2, 2);
 
 // Preset Gerak Cepat 1-Klik (Pan Kiri->Kanan, Kanan->Kiri, Zoom In, Zoom Out)
 document.querySelectorAll("[data-motion]").forEach(btn => {
@@ -1793,28 +2230,30 @@ document.querySelectorAll("[data-motion]").forEach(btn => {
     const c = getSelectedClip(); if (!c || selected.type !== "image") return;
     pushUndo();
     const m = btn.dataset.motion;
-    const curve = curveSelect.value || "Ease";
+    const curve = c.curve || "Ease";
+    const bezPatch = curve === "Custom" && Array.isArray(c.customBezier) ? { customBezier: [...c.customBezier] } : {};
     if (m === "pan-lr") {
       c.keyframes = [
-        { time: 0, scaleX: 135, scaleY: 135, posX: 140, posY: 0, rotate: 0, curve },
-        { time: c.duration, scaleX: 135, scaleY: 135, posX: -140, posY: 0, rotate: 0, curve }
+        { time: 0, scaleX: 135, scaleY: 135, posX: 140, posY: 0, rotate: 0, curve, ...bezPatch },
+        { time: c.duration, scaleX: 135, scaleY: 135, posX: -140, posY: 0, rotate: 0, curve, ...bezPatch }
       ];
     } else if (m === "pan-rl") {
       c.keyframes = [
-        { time: 0, scaleX: 135, scaleY: 135, posX: -140, posY: 0, rotate: 0, curve },
-        { time: c.duration, scaleX: 135, scaleY: 135, posX: 140, posY: 0, rotate: 0, curve }
+        { time: 0, scaleX: 135, scaleY: 135, posX: -140, posY: 0, rotate: 0, curve, ...bezPatch },
+        { time: c.duration, scaleX: 135, scaleY: 135, posX: 140, posY: 0, rotate: 0, curve, ...bezPatch }
       ];
     } else if (m === "zoom-in") {
       c.keyframes = [
-        { time: 0, scaleX: 100, scaleY: 100, posX: 0, posY: 0, rotate: 0, curve },
-        { time: c.duration, scaleX: 122, scaleY: 122, posX: 0, posY: 0, rotate: 0, curve }
+        { time: 0, scaleX: 100, scaleY: 100, posX: 0, posY: 0, rotate: 0, curve, ...bezPatch },
+        { time: c.duration, scaleX: 122, scaleY: 122, posX: 0, posY: 0, rotate: 0, curve, ...bezPatch }
       ];
     } else if (m === "zoom-out") {
       c.keyframes = [
-        { time: 0, scaleX: 122, scaleY: 122, posX: 0, posY: 0, rotate: 0, curve },
-        { time: c.duration, scaleX: 100, scaleY: 100, posX: 0, posY: 0, rotate: 0, curve }
+        { time: 0, scaleX: 122, scaleY: 122, posX: 0, posY: 0, rotate: 0, curve, ...bezPatch },
+        { time: c.duration, scaleX: 100, scaleY: 100, posX: 0, posY: 0, rotate: 0, curve, ...bezPatch }
       ];
     }
+    selectedKfIdx = null;
     syncInspector(); renderTimeline(); renderPreview();
     showToast(`Preset gerak diterapkan (${curve})!`);
   });
@@ -4683,7 +5122,12 @@ window.addEventListener("keydown", e => {
     return;
   }
 
-  // Escape menutup modal konfirmasi export
+  // Escape menutup modal kurva / konfirmasi export
+  if (e.key === "Escape" && curveModal && !curveModal.hidden) {
+    e.preventDefault();
+    closeCurveModal(true);
+    return;
+  }
   if (e.key === "Escape" && exportConfirmModal && !exportConfirmModal.hidden) {
     e.preventDefault();
     closeExportConfirm();
@@ -4691,7 +5135,7 @@ window.addEventListener("keydown", e => {
   }
 
   // Spasi selalu Play/Pause KECUALI sedang mengetik di kotak teks/textarea (di angka/checkbox/slider/select langsung Play!)
-  if (e.code === "Space" && !isTypingText && !ae?.closest(".modal-backdrop") && (!exportConfirmModal || exportConfirmModal.hidden) && !isExporting) {
+  if (e.code === "Space" && !isTypingText && !ae?.closest(".modal-backdrop") && (!curveModal || curveModal.hidden) && (!exportConfirmModal || exportConfirmModal.hidden) && !isExporting) {
     if (ae && ae !== document.body && typeof ae.blur === "function") ae.blur();
     e.preventDefault();
     isPlaying ? pausePlayback() : startPlayback();

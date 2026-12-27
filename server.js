@@ -1614,7 +1614,7 @@ const server = http.createServer(async (req, res) => {
 server.requestTimeout = 0;
 server.headersTimeout = 0;
 server.listen(PORT, "127.0.0.1", () => {
-  console.log(`\n  Yora Studio v5.2.0 aktif di: http://localhost:${PORT}`);
+  console.log(`\n  Yora Studio v5.3.0 aktif di: http://localhost:${PORT}`);
   console.log("  Primary Export     : WebCodecs GPU (VideoEncoder H.264 Annex-B -> FFmpeg -c:v copy)");
   console.log(`  Fallback Encoder   : ${MASTER_ENCODER.label} [${MASTER_ENCODER.codec}]`);
   console.log(`  Probe Encoder      : ${ENCODER_PROBE_RESULTS.map(p => `${p.codec}=${p.ok ? "OK" : "SKIP"}`).join(", ")}`);
