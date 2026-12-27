@@ -15,6 +15,7 @@ const project = {
   imageTrackCount: 1,
   textTrackCount: 1,
   audioTrackCount: 2,
+  mutedTracks: { image: {}, audio: {} },
   watermark: {
     enabled: false,
     text: "NAMA CHANNEL",
@@ -292,16 +293,231 @@ if (previewQualSwitch) {
   });
 }
 
-function setRatio(w, h) {
+// --- Workspace Mode (long 16:9 / short 9:16), Safe Zone Shorts, & Resizable Panels ---
+const WORKSPACE_STORAGE_KEY = "yora_workspace_layout_v1";
+const PROJ_NAME_KEY = "yora_project_display_name";
+const SAFE_ZONE_KEY = "yora_safe_zone_shorts";
+
+const workspaceGrid = document.getElementById("workspaceGrid");
+const leftResizer = document.getElementById("leftResizer");
+const rightResizer = document.getElementById("rightResizer");
+const safeZoneBtn = document.getElementById("safeZoneBtn");
+const projectNameLabel = document.getElementById("projectNameLabel");
+const assetSettingsBtn = document.getElementById("assetSettingsBtn");
+const assetSettingsDrawer = document.getElementById("assetSettingsDrawer");
+const previewPanelTitle = document.getElementById("previewPanelTitle");
+const previewPanelMeta = document.getElementById("previewPanelMeta");
+const playheadBadge = document.getElementById("playheadBadge");
+
+const UI_ICONS = {
+  lock: `<svg class="ui-ico" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>`,
+  unlock: `<svg class="ui-ico" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.5-1.9"/></svg>`,
+  text: `<svg class="ui-ico" viewBox="0 0 24 24"><path d="M4 7V5h16v2"/><path d="M12 5v14"/><path d="M9 19h6"/></svg>`,
+  image: `<svg class="ui-ico" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 15l-5-5L5 20"/></svg>`,
+  video: `<svg class="ui-ico" viewBox="0 0 24 24"><rect x="3" y="5" width="14" height="14" rx="2"/><path d="M17 9l4-2v10l-4-2V9z"/></svg>`,
+  audio: `<svg class="ui-ico" viewBox="0 0 24 24"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>`,
+  mic: `<svg class="ui-ico" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><path d="M12 17v4"/></svg>`,
+  trash: `<svg class="ui-ico" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>`,
+  sparkle: `<svg class="ui-ico" viewBox="0 0 24 24"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/></svg>`,
+  play: `<svg class="ui-ico" viewBox="0 0 24 24"><polygon points="6,4 20,12 6,20" fill="currentColor" stroke="none"/></svg>`,
+  pause: `<svg class="ui-ico" viewBox="0 0 24 24"><rect x="6" y="4" width="4" height="16" rx="1" fill="currentColor" stroke="none"/><rect x="14" y="4" width="4" height="16" rx="1" fill="currentColor" stroke="none"/></svg>`,
+  close: `<svg class="ui-ico" viewBox="0 0 24 24"><path d="M18 6L6 18"/><path d="M6 6l12 12"/></svg>`,
+  volumeOn: `<svg class="ui-ico" viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>`,
+  volumeOff: `<svg class="ui-ico" viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>`
+};
+
+function isTrackMuted(kind, trackIndex) {
+  return Boolean(project.mutedTracks?.[kind]?.[trackIndex]);
+}
+
+function toggleTrackMute(kind, trackIndex) {
+  if (!project.mutedTracks || typeof project.mutedTracks !== "object") {
+    project.mutedTracks = { image: {}, audio: {} };
+  }
+  if (!project.mutedTracks[kind] || typeof project.mutedTracks[kind] !== "object") {
+    project.mutedTracks[kind] = {};
+  }
+  const next = !project.mutedTracks[kind][trackIndex];
+  if (next) project.mutedTracks[kind][trackIndex] = true;
+  else delete project.mutedTracks[kind][trackIndex];
+
+  if (kind === "audio") {
+    if (isPlaying) startAudioFrom(currentTime);
+    showToast(`Track Audio ${trackIndex + 1} ${next ? "di-mute" : "aktif lagi"}`, false, 1100);
+  } else if (kind === "image") {
+    for (const c of project.imageClips) {
+      if (c.mediaType === "video" && (c.trackIndex ?? 0) === trackIndex) {
+        const vid = imageCache.get(c.url) || (typeof getVideoCacheKey === "function" ? imageCache.get(getVideoCacheKey(c)) : null);
+        if (vid && vid.tagName === "VIDEO") vid.muted = Boolean(c.muted || !c.hasAudio || next);
+      }
+    }
+    showToast(`Audio Panel ${trackIndex + 1} ${next ? "di-mute" : "aktif lagi"}`, false, 1100);
+  }
+  renderTimeline();
+  saveProjectState(true);
+}
+
+if (assetSettingsBtn && assetSettingsDrawer) {
+  assetSettingsBtn.addEventListener("click", () => {
+    const willOpen = assetSettingsDrawer.hidden;
+    assetSettingsDrawer.hidden = !willOpen;
+    assetSettingsBtn.classList.toggle("active-toggle", willOpen);
+  });
+}
+
+function syncPreviewHeader() {
+  const isShort = project.width < project.height;
+  if (previewPanelTitle) previewPanelTitle.textContent = isShort ? "Preview 9:16" : "Preview 16:9";
+  if (previewPanelMeta) previewPanelMeta.textContent = `${project.width}x${project.height}`;
+}
+
+const workspaceModeModal = document.getElementById("workspaceModeModal");
+const chooseLongModeBtn = document.getElementById("chooseLongModeBtn");
+const chooseShortModeBtn = document.getElementById("chooseShortModeBtn");
+const modeContinueRow = document.getElementById("modeContinueRow");
+const continueLastProjBtn = document.getElementById("continueLastProjBtn");
+const continueLastProjMeta = document.getElementById("continueLastProjMeta");
+const openModePickerBtn = document.getElementById("openModePickerBtn");
+
+let showSafeZone = localStorage.getItem(SAFE_ZONE_KEY) === "1";
+let workspaceLayout = (() => {
+  const def = {
+    mode: "long",
+    long: { leftW: 260, rightW: 296, tlH: 240 },
+    short: { inspW: 310, previewW: 400, tlH: 232 }
+  };
+  try {
+    const raw = JSON.parse(localStorage.getItem(WORKSPACE_STORAGE_KEY) || "null");
+    if (raw && typeof raw === "object") {
+      const sRaw = raw.short || {};
+      return {
+        mode: raw.mode === "short" ? "short" : "long",
+        long: { ...def.long, ...(raw.long || {}) },
+        short: {
+          inspW: Number(sRaw.inspW) || def.short.inspW,
+          previewW: Number(sRaw.previewW) || def.short.previewW,
+          tlH: Number(sRaw.tlH) || def.short.tlH
+        }
+      };
+    }
+  } catch (_) {}
+  return def;
+})();
+
+function saveWorkspaceLayout() {
+  try { localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(workspaceLayout)); } catch (_) {}
+}
+
+function clampPanelSizes(mode) {
+  const vw = Math.max(640, window.innerWidth || 1280);
+  const vh = Math.max(480, window.innerHeight || 720);
+  const maxTlH = Math.max(150, Math.round(vh * 0.65));
+  if (mode === "short") {
+    const s = workspaceLayout.short;
+    s.inspW = Math.round(Math.max(280, Math.min(360, s.inspW || 310)));
+    s.previewW = Math.round(Math.max(360, Math.min(Math.min(540, vw * 0.48), s.previewW || 400)));
+    s.tlH = Math.round(Math.max(150, Math.min(maxTlH, s.tlH || 232)));
+  } else {
+    const l = workspaceLayout.long;
+    l.leftW = Math.round(Math.max(210, Math.min(400, l.leftW || 260)));
+    l.rightW = Math.round(Math.max(250, Math.min(420, l.rightW || 296)));
+    l.tlH = Math.round(Math.max(150, Math.min(maxTlH, l.tlH || 240)));
+  }
+}
+
+function applyWorkspaceCssVars() {
+  if (!workspaceGrid) return;
+  clampPanelSizes("long");
+  clampPanelSizes("short");
+  const l = workspaceLayout.long;
+  const s = workspaceLayout.short;
+  workspaceGrid.style.setProperty("--long-left-w", `${l.leftW}px`);
+  workspaceGrid.style.setProperty("--long-right-w", `${l.rightW}px`);
+  workspaceGrid.style.setProperty("--long-tl-h", `${l.tlH}px`);
+  workspaceGrid.style.setProperty("--short-insp-w", `${s.inspW}px`);
+  workspaceGrid.style.setProperty("--short-preview-w", `${s.previewW}px`);
+  workspaceGrid.style.setProperty("--short-tl-h", `${s.tlH}px`);
+}
+
+function syncSafeZoneBtn() {
+  if (!safeZoneBtn) return;
+  safeZoneBtn.classList.toggle("active-toggle", showSafeZone);
+}
+
+if (safeZoneBtn) {
+  syncSafeZoneBtn();
+  safeZoneBtn.addEventListener("click", () => {
+    showSafeZone = !showSafeZone;
+    localStorage.setItem(SAFE_ZONE_KEY, showSafeZone ? "1" : "0");
+    syncSafeZoneBtn();
+    drawPreviewOverlay();
+    showToast(showSafeZone ? "Safe Zone Shorts: ON (hanya di editor)" : "Safe Zone Shorts: OFF", false, 1200);
+  });
+}
+
+if (projectNameLabel) {
+  const savedName = localStorage.getItem(PROJ_NAME_KEY);
+  if (savedName) projectNameLabel.textContent = savedName;
+  projectNameLabel.addEventListener("click", () => {
+    const next = prompt("Nama tampilan project (lokal):", projectNameLabel.textContent || "Proyek Aktif");
+    if (next === null) return;
+    const clean = next.trim() || "Proyek Aktif";
+    projectNameLabel.textContent = clean;
+    localStorage.setItem(PROJ_NAME_KEY, clean);
+  });
+}
+
+function applyWorkspaceMode(mode, { syncRatio = true, save = true } = {}) {
+  const m = mode === "short" ? "short" : "long";
+  workspaceLayout.mode = m;
+  document.body.dataset.workspace = m;
+  applyWorkspaceCssVars();
+  if (save) saveWorkspaceLayout();
+  if (syncRatio) {
+    const wantW = m === "short" ? 1080 : 1920;
+    const wantH = m === "short" ? 1920 : 1080;
+    if (project.width !== wantW || project.height !== wantH) {
+      setRatio(wantW, wantH, true);
+      return;
+    }
+  }
+  ratio916.classList.toggle("active", project.width < project.height);
+  ratio169.classList.toggle("active", project.width > project.height);
+  syncPreviewHeader();
+  requestAnimationFrame(() => {
+    renderTimeline();
+    renderPreview();
+    drawPreviewOverlay();
+  });
+  setTimeout(drawPreviewOverlay, 80);
+}
+
+function setRatio(w, h, fromMode = false) {
   project.width = w;
   project.height = h;
   applyPreviewCanvasSize();
   ratio916.classList.toggle("active", w < h);
   ratio169.classList.toggle("active", w > h);
+  syncPreviewHeader();
+  const targetMode = w < h ? "short" : "long";
+  if (!fromMode && document.body.dataset.workspace !== targetMode) {
+    workspaceLayout.mode = targetMode;
+    document.body.dataset.workspace = targetMode;
+    applyWorkspaceCssVars();
+    saveWorkspaceLayout();
+  }
   renderPreview();
+  requestAnimationFrame(() => {
+    renderTimeline();
+    drawPreviewOverlay();
+  });
+  setTimeout(drawPreviewOverlay, 80);
 }
 ratio916.addEventListener("click", () => setRatio(1080, 1920));
 ratio169.addEventListener("click", () => setRatio(1920, 1080));
+applyWorkspaceCssVars();
+document.body.dataset.workspace = workspaceLayout.mode;
+syncPreviewHeader();
 if (fpsSelect) {
   fpsSelect.value = String(project.fps);
   fpsSelect.addEventListener("change", () => {
@@ -325,7 +541,7 @@ async function loadCustomFonts(fonts) {
     } catch (_) {}
     const opt = document.createElement("option");
     opt.value = f.name;
-    opt.textContent = `★ ${f.name}`;
+    opt.textContent = `${f.name}`;
     fontSelect.appendChild(opt);
   }
   for (const df of defaultFonts) {
@@ -494,7 +710,7 @@ function syncVideosForPreview(time, playing) {
     const targetT = Math.min(localT, maxT);
 
     if (playing) {
-      vid.muted = Boolean(clip.muted || !clip.hasAudio);
+      vid.muted = Boolean(clip.muted || !clip.hasAudio || isTrackMuted("image", clip.trackIndex ?? 0));
       vid.volume = Math.max(0, Math.min(1, (clip.volume ?? 100) / 100));
       const driftTol = switchedClip ? 0.06 : 0.28;
       if (Math.abs((vid.currentTime || 0) - targetT) > driftTol) {
@@ -637,11 +853,11 @@ async function enhancePanelHd(item, btnEl = null, silent = false) {
     if (upgraded > 0) { renderPreview(); syncFolderUsedBadges(); }
     if (btnEl) {
       btnEl.classList.add("is-hd");
-      btnEl.textContent = "✨HD";
+      btnEl.innerHTML = `${UI_ICONS.sparkle}<span>HD</span>`;
       btnEl.title = `Sudah HD (${data.engine || "AI"})`;
     }
     if (!silent) {
-      showToast(data.cached ? `✨ ${item.name} pakai cache HD` : `✨ ${item.name} selesai di-HD (${data.engine})!`, false, 1600);
+      showToast(data.cached ? `${item.name} pakai cache HD` : `${item.name} selesai di-HD (${data.engine})!`, false, 1600);
     }
     return data.hdUrl;
   } catch (err) {
@@ -650,7 +866,7 @@ async function enhancePanelHd(item, btnEl = null, silent = false) {
   } finally {
     if (btnEl) {
       btnEl.disabled = false;
-      if (!btnEl.classList.contains("is-hd")) btnEl.textContent = "✨";
+      if (!btnEl.classList.contains("is-hd")) btnEl.innerHTML = UI_ICONS.sparkle;
     }
   }
 }
@@ -736,7 +952,7 @@ function syncFolderUsedBadges() {
         badge.className = "media-used-badge";
         card.appendChild(badge);
       }
-      badge.textContent = cnt > 1 ? `✓ ${cnt}x` : "✓ Dipakai";
+      badge.textContent = cnt > 1 ? `${cnt}x` : "Dipakai";
     } else if (badge) {
       badge.remove();
     }
@@ -747,7 +963,7 @@ function renderFolderGrid(items) {
   latestFolderItems = items.slice();
   folderGrid.innerHTML = "";
   if (items.length === 0) {
-    folderGrid.innerHTML = `<p class="empty-hint" style="grid-column:1/-1">Folder masih kosong. Crop panel di Yora Manga Reader lalu klik ↻.</p>`;
+    folderGrid.innerHTML = `<p class="empty-hint" style="grid-column:1/-1">Folder masih kosong. Crop panel di Yora Manga Reader lalu buka ikon pengaturan untuk Refresh.</p>`;
     return;
   }
   for (const item of items) {
@@ -757,7 +973,7 @@ function renderFolderGrid(items) {
     card.className = "media-card";
     card.dataset.assetKey = key;
     card.title = `Klik untuk tambah ${item.name} ke Timeline`;
-    card.innerHTML = `<img src="${item.url}" loading="lazy" /><span>${item.name}</span><button class="media-hd-btn${isHd ? " is-hd" : ""}" type="button" title="${isHd ? "Sudah HD (Waifu2x/Real-CUGAN)" : "Haluskan & HD-kan panel ini"}">${isHd ? "✨HD" : "✨"}</button><button class="media-del-btn" type="button" title="Hapus gambar ini dari folder">✕</button>`;
+    card.innerHTML = `<img src="${item.url}" loading="lazy" /><span>${item.name}</span><button class="media-hd-btn${isHd ? " is-hd" : ""}" type="button" title="${isHd ? "Sudah HD (Waifu2x/Real-CUGAN)" : "Haluskan & HD-kan panel ini"}">${isHd ? `${UI_ICONS.sparkle}<span>HD</span>` : UI_ICONS.sparkle}</button><button class="media-del-btn" type="button" title="Hapus gambar ini dari folder">${UI_ICONS.close}</button>`;
     const hdBtn = card.querySelector(".media-hd-btn");
     hdBtn.addEventListener("click", async e => {
       e.stopPropagation();
@@ -777,7 +993,7 @@ function renderFolderGrid(items) {
         const allImgs = [...(data.folderImages || []), ...(data.media?.images || [])];
         lastFolderSig = allImgs.map(i => i.url).join("|");
         renderFolderGrid(allImgs);
-        showToast(`🗑️ ${item.name} dihapus`, false, 1100);
+        showToast(`${item.name} dihapus`, false, 1100);
       } catch (_) {
         showToast("Gagal menghapus gambar", true);
       }
@@ -818,7 +1034,7 @@ async function deleteSidebarMediaFile(fileName, displayLabel) {
     if (!r.ok) return showToast(d.error || "Gagal menghapus file.", true);
     if (d.media?.audios) renderAudioList(d.media.audios);
     if (d.media?.videos) renderVideoList(d.media.videos);
-    showToast(`🗑 ${displayLabel} dihapus dari media.`);
+    showToast(`${displayLabel} dihapus dari media.`);
   } catch (err) {
     showToast(`Gagal hapus: ${err.message}`, true);
   }
@@ -827,14 +1043,14 @@ async function deleteSidebarMediaFile(fileName, displayLabel) {
 function renderAudioList(items) {
   audioList.innerHTML = "";
   if (items.length === 0) {
-    audioList.innerHTML = `<p class="empty-hint">Belum ada audio. Klik "🎵 Audio" di atas.</p>`;
+    audioList.innerHTML = `<p class="empty-hint">Belum ada audio. Klik ikon Audio di bawah.</p>`;
     return;
   }
   for (const item of items) {
     const div = document.createElement("div");
     div.className = "audio-item";
     const cleanName = item.name.replace(/^\d+_/, "");
-    div.innerHTML = `<span title="${cleanName}">🎵 ${cleanName}</span><span class="audio-item-actions"><button type="button" class="sidebar-del-btn" title="Hapus file dari media/">🗑</button><span class="btn tiny">+</span></span>`;
+    div.innerHTML = `<span title="${cleanName}">${UI_ICONS.audio}<span>${cleanName}</span></span><span class="audio-item-actions"><button type="button" class="sidebar-del-btn" title="Hapus file dari media/">${UI_ICONS.trash}</button><span class="btn tiny">+</span></span>`;
     div.querySelector(".sidebar-del-btn").addEventListener("click", ev => {
       ev.stopPropagation();
       deleteSidebarMediaFile(item.name, cleanName);
@@ -848,20 +1064,20 @@ function renderVideoList(items) {
   if (!videoList) return;
   videoList.innerHTML = "";
   if (!items || items.length === 0) {
-    videoList.innerHTML = `<p class="empty-hint">Belum ada video. Klik "🎬 Video" di atas untuk impor MP4/MKV/WEBM/MOV.</p>`;
+    videoList.innerHTML = `<p class="empty-hint">Belum ada video. Klik ikon Vid di bawah untuk impor MP4/MKV/WEBM/MOV.</p>`;
     return;
   }
   for (const item of items) {
     const div = document.createElement("div");
     div.className = "audio-item";
     const cleanName = item.name.replace(/^\d+_/, "");
-    div.innerHTML = `<span title="${cleanName}">🎬 ${cleanName}</span><span class="audio-item-actions"><button type="button" class="sidebar-del-btn" title="Hapus file dari media/">🗑</button><span class="btn tiny">+</span></span>`;
+    div.innerHTML = `<span title="${cleanName}">${UI_ICONS.video}<span>${cleanName}</span></span><span class="audio-item-actions"><button type="button" class="sidebar-del-btn" title="Hapus file dari media/">${UI_ICONS.trash}</button><span class="btn tiny">+</span></span>`;
     div.querySelector(".sidebar-del-btn").addEventListener("click", ev => {
       ev.stopPropagation();
       deleteSidebarMediaFile(item.name, cleanName);
     });
     div.addEventListener("click", async () => {
-      showToast(`🎬 Memuat ${cleanName}...`, false, 1500);
+      showToast(`Memuat ${cleanName}...`, false, 1500);
       let meta = null;
       try {
         const r = await fetch(`/api/probe-media?name=${encodeURIComponent(item.name)}`);
@@ -871,7 +1087,7 @@ function renderVideoList(items) {
         }
       } catch (_) {}
       addVideoClip({ name: cleanName, fileName: item.name, url: item.url, meta });
-      showToast(`🎬 Video ${cleanName} masuk ke Timeline!`);
+      showToast(`Video ${cleanName} masuk ke Timeline!`);
     });
     videoList.appendChild(div);
   }
@@ -913,8 +1129,8 @@ audioUploadInput.addEventListener("change", async e => {
       const prefix = files.length > 1 ? `[${i + 1}/${files.length}] ` : "";
       showToast(
         isVid
-          ? `🎵 ${prefix}Mengekstrak audio dari ${file.name} (${mb} MB)... tunggu sebentar`
-          : `🎵 ${prefix}Mengimpor audio ${file.name} (${mb} MB)...`,
+          ? `${prefix}Mengekstrak audio dari ${file.name} (${mb} MB)... tunggu sebentar`
+          : `${prefix}Mengimpor audio ${file.name} (${mb} MB)...`,
         false,
         600000
       );
@@ -935,11 +1151,11 @@ audioUploadInput.addEventListener("change", async e => {
         renderAudioList(exData.media.audios || []);
         if (exData.media?.videos) renderVideoList(exData.media.videos);
         await addAudioClip({ name: exData.name, url: exData.url });
-        showToast(`🎵 Audio dari ${file.name} masuk ke Timeline (file video mentah dibersihkan)!`);
+        showToast(`Audio dari ${file.name} masuk ke Timeline (file video mentah dibersihkan)!`);
       } else {
         renderAudioList(data.media.audios || []);
         await addAudioClip({ name: data.name, url: data.url });
-        showToast(`🎵 Audio ${file.name} masuk ke Timeline!`);
+        showToast(`Audio ${file.name} masuk ke Timeline!`);
       }
     }
   } catch (err) {
@@ -954,7 +1170,7 @@ if (videoUploadInput) {
     const file = e.target.files[0];
     if (!file) return;
     const mb = (file.size / (1024 * 1024)).toFixed(1);
-    showToast(`🎬 Mengimpor & menyiapkan ${file.name} (${mb} MB)... tunggu sampai selesai`, false, 600000);
+    showToast(`Mengimpor & menyiapkan ${file.name} (${mb} MB)... tunggu sampai selesai`, false, 600000);
     try {
       const res = await fetch(`/api/upload-media?name=${encodeURIComponent(file.name)}`, {
         method: "POST",
@@ -969,7 +1185,7 @@ if (videoUploadInput) {
         url: data.url,
         meta: data.videoMeta
       });
-      showToast(`🎬 Video ${file.name} masuk ke Timeline!`);
+      showToast(`Video ${file.name} masuk ke Timeline!`);
     } catch (err) {
       showToast(`Gagal impor video: ${err.message}`, true, 5000);
     } finally {
@@ -1000,16 +1216,16 @@ if (hdAllPanelsBtn) {
     try {
       for (let i = 0; i < latestFolderItems.length; i++) {
         const it = latestFolderItems[i];
-        hdAllPanelsBtn.textContent = `⏳ ${i + 1}/${latestFolderItems.length}`;
+        hdAllPanelsBtn.textContent = `${i + 1}/${latestFolderItems.length}`;
         const cEl = folderGrid.querySelector(`.media-card[data-asset-key="${CSS.escape(normalizeAssetKey(it.url))}"] .media-hd-btn`);
         const ok = await enhancePanelHd(it, cEl, true);
         if (ok) done++;
       }
-      showToast(`✨ ${done}/${latestFolderItems.length} panel siap dalam kualitas HD (${st.label})!`, false, 2400);
+      showToast(`${done}/${latestFolderItems.length} panel siap dalam kualitas HD (${st.label})!`, false, 2400);
     } finally {
       hdBusy = false;
       hdAllPanelsBtn.disabled = false;
-      hdAllPanelsBtn.textContent = "✨ HD Semua";
+      hdAllPanelsBtn.innerHTML = `${UI_ICONS.sparkle}<span>HD Semua</span>`;
     }
   });
 }
@@ -1039,7 +1255,7 @@ if (hdSetupBtn) {
   hdSetupBtn.addEventListener("click", async () => {
     const st = await fetch("/api/upscale/status").then(r => r.json()).catch(() => ({ ready: false }));
     if (st.ready) {
-      showToast(`✅ AI HD Siap: ${st.label} (${st.exeName}) · ${st.cachedCount} panel di cache`, false, 3000);
+      showToast(`AI HD Siap: ${st.label} (${st.exeName}) · ${st.cachedCount} panel di cache`, false, 3000);
     } else {
       showToast("Taruh folder portable realcugan-ncnn-vulkan atau waifu2x-ncnn-vulkan ke folder tools/ yang baru dibuka.", true, 4200);
     }
@@ -1599,11 +1815,11 @@ function syncInspector() {
       card.innerHTML = `
         <div class="censor-card-head">
           <select class="cs-type">
-            <option value="cloud" ${cs.type === "cloud" ? "selected" : ""}>☁️ Awan Putih (Anime)</option>
-            <option value="blur" ${cs.type === "blur" ? "selected" : ""}>🌫️ Blur Lokal</option>
-            <option value="mosaic" ${cs.type === "mosaic" ? "selected" : ""}>🧩 Mozaik</option>
+            <option value="cloud" ${cs.type === "cloud" ? "selected" : ""}>Awan Putih (Anime)</option>
+            <option value="blur" ${cs.type === "blur" ? "selected" : ""}>Blur Lokal</option>
+            <option value="mosaic" ${cs.type === "mosaic" ? "selected" : ""}>Mozaik</option>
           </select>
-          <button class="btn tiny ${cs.locked ? "" : "cyan"} cs-lock" title="Simpan & kunci posisi sensor">${cs.locked ? "✎ Edit" : "✓ Kunci"}</button>
+          <button class="btn tiny ${cs.locked ? "" : "cyan"} cs-lock" title="Simpan & kunci posisi sensor">${cs.locked ? "Edit" : "Kunci"}</button>
           <button class="btn tiny danger cs-del">×</button>
         </div>
         <div class="control-row"><span>Lebar</span><input type="range" class="cs-rw" min="0.06" max="0.9" step="0.02" value="${cs.rw ?? 0.28}" /></div>
@@ -1637,7 +1853,7 @@ function syncInspector() {
     if (multiBanner) {
       multiBanner.hidden = selTxts.length <= 1;
       if (multiCount && selTxts.length > 1) {
-        multiCount.textContent = `📦 ${selTxts.length} klip teks diblok`;
+        multiCount.textContent = `${selTxts.length} klip teks diblok`;
       }
     }
     document.getElementById("textContentInput").value = clip.text;
@@ -2315,7 +2531,7 @@ document.getElementById("vidMuteChk").addEventListener("change", e => {
   pushUndo();
   c.muted = e.target.checked;
   const vid = imageCache.get(c.url);
-  if (vid && vid.tagName === "VIDEO") vid.muted = Boolean(c.muted);
+  if (vid && vid.tagName === "VIDEO") vid.muted = Boolean(c.muted || isTrackMuted("image", c.trackIndex ?? 0));
   renderTimeline();
 });
 document.getElementById("vidVolSlider").addEventListener("input", e => {
@@ -2331,7 +2547,7 @@ document.getElementById("extractVideoAudioBtn").addEventListener("click", async 
   const c = getSelectedClip();
   if (!c || c.mediaType !== "video") return;
   const fileName = c.fileName || decodeURIComponent(String(c.url || "").split("/").pop().split("?")[0]);
-  showToast("🎵 Memisahkan audio dari video...", false, 2000);
+  showToast("Memisahkan audio dari video...", false, 2000);
   try {
     const res = await fetch("/api/extract-audio", {
       method: "POST",
@@ -2361,7 +2577,7 @@ document.getElementById("extractVideoAudioBtn").addEventListener("click", async 
     project.audioClips.push(audClip);
     syncInspector();
     renderTimeline();
-    showToast("🎵 Audio berhasil dipisahkan ke track Audio (video otomatis di-mute)!");
+    showToast("Audio berhasil dipisahkan ke track Audio (video otomatis di-mute)!");
   } catch (err) {
     showToast("Gagal ekstrak audio: " + err.message, true);
   }
@@ -2670,7 +2886,7 @@ function deleteSelectedClip() {
     if (selectedTextIds.size > 0) project.textClips = project.textClips.filter(c => !selectedTextIds.has(c.id));
     if (selectedAudioIds.size > 0) project.audioClips = project.audioClips.filter(c => !selectedAudioIds.has(c.id));
     clearAllMultiSelection();
-    showToast(`🗑️ ${totalMulti} klip dihapus sekaligus!`);
+    showToast(`${totalMulti} klip dihapus sekaligus!`);
   } else {
     if (selected.type === "image") project.imageClips = project.imageClips.filter(c => c.id !== selected.id);
     if (selected.type === "text") project.textClips = project.textClips.filter(c => c.id !== selected.id);
@@ -2797,7 +3013,7 @@ function copySelectedClip() {
   const c = getSelectedClip();
   if (!c) return showToast("Pilih klip (Teks/Panel/Audio) dulu sebelum Copy!", true);
   clipClipboard = { type: selected.type, data: JSON.parse(JSON.stringify(c)) };
-  showToast("📋 Dicopy", false, 700);
+  showToast("Dicopy", false, 700);
 }
 
 function pasteCopiedClip() {
@@ -2845,11 +3061,11 @@ function pasteCopiedClip() {
   renderPreview();
 
   if (createdNewLayer) {
-    showToast(`📌 Dipaste ke ${layerName} ${targetTrack + 1} (layer baru di atas)`, false, 1600);
+    showToast(`Dipaste ke ${layerName} ${targetTrack + 1} (layer baru di atas)`, false, 1600);
   } else if (targetTrack !== origTrack) {
-    showToast(`📌 Dipaste ke ${layerName} ${targetTrack + 1} (otomatis ke atas)`, false, 1400);
+    showToast(`Dipaste ke ${layerName} ${targetTrack + 1} (otomatis ke atas)`, false, 1400);
   } else {
-    showToast(`📌 Dipaste ke ${layerName} ${targetTrack + 1}`, false, 800);
+    showToast(`Dipaste ke ${layerName} ${targetTrack + 1}`, false, 800);
   }
 }
 document.getElementById("copyClipBtn").addEventListener("click", copySelectedClip);
@@ -3018,9 +3234,13 @@ function renderTimeline() {
       }
       const labelSpan = document.createElement("span");
       labelSpan.className = "clip-label";
-      labelSpan.textContent = type === "text"
-        ? c.text
-        : (c.mediaType === "video" ? `🎬 ${c.name}${c.muted ? " 🔇" : ""}` : c.name);
+      if (type === "text") {
+        labelSpan.textContent = c.text;
+      } else if (c.mediaType === "video") {
+        labelSpan.innerHTML = `${UI_ICONS.video}<span>${c.name}</span>${c.muted ? '<span class="clip-mute-tag">MUTE</span>' : ""}`;
+      } else {
+        labelSpan.textContent = c.name;
+      }
       el.appendChild(labelSpan);
 
       // Handle tarik ujung kiri & kanan (Trim ala CapCut)
@@ -3272,10 +3492,11 @@ function renderTimeline() {
                 const newLbl = document.createElement("div");
                 newLbl.className = "track-label";
                 const lblSpan = document.createElement("span");
-                lblSpan.textContent = `💬 Teks ${newIdx + 1}`;
+                lblSpan.className = "track-label-main";
+                lblSpan.innerHTML = `${UI_ICONS.text}<span>Teks ${newIdx + 1}</span>`;
                 const lockBtn = document.createElement("button");
                 lockBtn.className = "track-lock-btn";
-                lockBtn.textContent = "🔓";
+                lockBtn.innerHTML = UI_ICONS.unlock;
                 newLbl.appendChild(lblSpan);
                 newLbl.appendChild(lockBtn);
                 textTrackLabels.prepend(newLbl);
@@ -3315,7 +3536,7 @@ function renderTimeline() {
                 project.imageTrackCount += 1;
                 const newLbl = document.createElement("div");
                 newLbl.className = "track-label";
-                newLbl.textContent = `🖼️ Panel ${newIdx + 1}`;
+                newLbl.innerHTML = `<span class="track-label-main">${UI_ICONS.image}<span>Panel ${newIdx + 1}</span></span>`;
                 imageTrackLabels.prepend(newLbl);
 
                 const newLane = document.createElement("div");
@@ -3352,7 +3573,7 @@ function renderTimeline() {
                 project.audioTrackCount += 1;
                 const newLbl = document.createElement("div");
                 newLbl.className = "track-label";
-                newLbl.textContent = `🔊 Audio ${newIdx + 1}`;
+                newLbl.innerHTML = `<span class="track-label-main">${UI_ICONS.audio}<span>Audio ${newIdx + 1}</span></span>`;
                 audioTrackLabels.appendChild(newLbl);
 
                 const newLane = document.createElement("div");
@@ -3411,10 +3632,11 @@ function renderTimeline() {
     const lbl = document.createElement("div");
     lbl.className = "track-label";
     const span = document.createElement("span");
-    span.textContent = `💬 Teks ${i + 1}`;
+    span.className = "track-label-main";
+    span.innerHTML = `${UI_ICONS.text}<span>Teks ${i + 1}</span>`;
     const lockBtn = document.createElement("button");
     lockBtn.className = "track-lock-btn" + (isLocked ? " locked" : "");
-    lockBtn.textContent = isLocked ? "🔒" : "🔓";
+    lockBtn.innerHTML = isLocked ? UI_ICONS.lock : UI_ICONS.unlock;
     lockBtn.title = isLocked ? "Buka kunci layer teks ini" : "Kunci layer teks biar nggak kegeser";
     lockBtn.addEventListener("click", () => {
       lockedTracks.text[i] = !lockedTracks.text[i];
@@ -3447,53 +3669,78 @@ function renderTimeline() {
   imageTrackLabels.innerHTML = "";
   imageTracksContainer.innerHTML = "";
   for (let i = project.imageTrackCount - 1; i >= 0; i--) {
+    const laneClips = project.imageClips.filter(c => (c.trackIndex ?? 0) === i);
+    const hasVideo = laneClips.some(c => c.mediaType === "video");
     const isLocked = Boolean(lockedTracks.image[i]);
+    const isMuted = isTrackMuted("image", i);
     const lbl = document.createElement("div");
     lbl.className = "track-label";
     const span = document.createElement("span");
-    span.textContent = i === 0 ? "🖼️ Panel 1" : `🖼️ Panel ${i + 1}`;
+    span.className = "track-label-main";
+    span.innerHTML = `${UI_ICONS.image}<span>Panel ${i + 1}</span>`;
+    const actions = document.createElement("div");
+    actions.className = "track-actions";
+    if (hasVideo || isMuted) {
+      const muteBtn = document.createElement("button");
+      muteBtn.className = "track-mute-btn" + (isMuted ? " muted" : "");
+      muteBtn.innerHTML = isMuted ? UI_ICONS.volumeOff : UI_ICONS.volumeOn;
+      muteBtn.title = isMuted ? "Aktifkan audio video di layer ini" : "Mute audio video di layer ini";
+      muteBtn.addEventListener("click", () => toggleTrackMute("image", i));
+      actions.appendChild(muteBtn);
+    }
     const lockBtn = document.createElement("button");
     lockBtn.className = "track-lock-btn" + (isLocked ? " locked" : "");
-    lockBtn.textContent = isLocked ? "🔒" : "🔓";
+    lockBtn.innerHTML = isLocked ? UI_ICONS.lock : UI_ICONS.unlock;
     lockBtn.title = isLocked ? "Buka kunci layer ini" : "Kunci layer biar nggak kegeser";
     lockBtn.addEventListener("click", () => {
       lockedTracks.image[i] = !lockedTracks.image[i];
       renderTimeline();
     });
+    actions.appendChild(lockBtn);
     lbl.appendChild(span);
-    lbl.appendChild(lockBtn);
+    lbl.appendChild(actions);
     imageTrackLabels.appendChild(lbl);
 
     const lane = document.createElement("div");
-    lane.className = "track-lane" + (isLocked ? " track-locked" : "");
+    lane.className = "track-lane" + (isLocked ? " track-locked" : "") + (isMuted ? " track-muted" : "");
     lane.dataset.trackIndex = String(i);
     imageTracksContainer.appendChild(lane);
 
-    const laneClips = project.imageClips.filter(c => (c.trackIndex ?? 0) === i);
     renderLane(lane, laneClips, "image", i === 0 ? "img-clip" : "img-clip img-overlay");
   }
   audioTrackLabels.innerHTML = "";
   audioTracksContainer.innerHTML = "";
   for (let i = 0; i < project.audioTrackCount; i++) {
     const isLocked = Boolean(lockedTracks.audio[i]);
+    const isMuted = isTrackMuted("audio", i);
     const lbl = document.createElement("div");
     lbl.className = "track-label";
     const span = document.createElement("span");
-    span.textContent = i === 0 ? "🎙️ Audio 1" : i === 1 ? "🎵 Audio 2" : `🔊 Audio ${i + 1}`;
+    span.className = "track-label-main";
+    span.innerHTML = `${i === 0 ? UI_ICONS.mic : UI_ICONS.audio}<span>Audio ${i + 1}</span>`;
+    const actions = document.createElement("div");
+    actions.className = "track-actions";
+    const muteBtn = document.createElement("button");
+    muteBtn.className = "track-mute-btn" + (isMuted ? " muted" : "");
+    muteBtn.innerHTML = isMuted ? UI_ICONS.volumeOff : UI_ICONS.volumeOn;
+    muteBtn.title = isMuted ? "Unmute track audio ini" : "Mute track audio ini";
+    muteBtn.addEventListener("click", () => toggleTrackMute("audio", i));
     const lockBtn = document.createElement("button");
     lockBtn.className = "track-lock-btn" + (isLocked ? " locked" : "");
-    lockBtn.textContent = isLocked ? "🔒" : "🔓";
+    lockBtn.innerHTML = isLocked ? UI_ICONS.lock : UI_ICONS.unlock;
     lockBtn.title = isLocked ? "Buka kunci track audio ini" : "Kunci track audio biar nggak kegeser";
     lockBtn.addEventListener("click", () => {
       lockedTracks.audio[i] = !lockedTracks.audio[i];
       renderTimeline();
     });
+    actions.appendChild(muteBtn);
+    actions.appendChild(lockBtn);
     lbl.appendChild(span);
-    lbl.appendChild(lockBtn);
+    lbl.appendChild(actions);
     audioTrackLabels.appendChild(lbl);
 
     const lane = document.createElement("div");
-    lane.className = "track-lane" + (isLocked ? " track-locked" : "");
+    lane.className = "track-lane" + (isLocked ? " track-locked" : "") + (isMuted ? " track-muted" : "");
     lane.dataset.trackIndex = String(i);
     audioTracksContainer.appendChild(lane);
 
@@ -3518,7 +3765,9 @@ function updatePlayheadUI() {
   const xPx = currentTime * pxPerSec;
   playhead.style.transform = `translate3d(${xPx}px, 0, 0)`;
   if (playheadGrab) playheadGrab.style.transform = `translate3d(${xPx}px, 0, 0)`;
-  timecodeDisplay.textContent = `${formatTime(currentTime)} / ${formatTime(getTotalDuration())}`;
+  const curStr = formatTime(currentTime);
+  if (playheadBadge) playheadBadge.textContent = curStr;
+  timecodeDisplay.textContent = `${curStr} / ${formatTime(getTotalDuration())}`;
 }
 
 function seekFromMouseEvent(e, allowSnap = true, fastScrub = false) {
@@ -3689,7 +3938,7 @@ timelineCanvas.addEventListener("mousedown", e => {
         if (hitImageIds.length) parts.push(`${hitImageIds.length} panel`);
         if (hitAudioIds.length) parts.push(`${hitAudioIds.length} audio`);
         if (hitTextIds.length) parts.push(`${hitTextIds.length} teks`);
-        showToast(`📦 ${parts.join(" + ")} diblok! Bisa geser bareng, edit filter, atau tekan Delete.`);
+        showToast(`${parts.join(" + ")} diblok! Bisa geser bareng, edit filter, atau tekan Delete.`);
       }
     } else {
       clearAllMultiSelection();
@@ -3848,10 +4097,55 @@ function drawPreviewOverlay() {
   }
   ovCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ovCtx.clearRect(0, 0, m.ovW, m.ovH);
-  if (isPlaying) return;
 
   const toX = vx => m.offX + vx * m.scaleX;
   const toY = vy => m.offY + vy * m.scaleY;
+
+  // Overlay Safe Zone YouTube Shorts (HANYA di #previewOverlay saat edit, tidak ikut ke-render di export MP4)
+  if (showSafeZone && project.width < project.height && m.cvW > 40 && m.cvH > 40) {
+    ovCtx.save();
+    ovCtx.strokeStyle = "rgba(98, 196, 245, 0.52)";
+    ovCtx.fillStyle = "rgba(18, 20, 24, 0.24)";
+    ovCtx.lineWidth = 1;
+    ovCtx.setLineDash([5, 4]);
+
+    const topH = m.cvH * 0.08;
+    const botH = m.cvH * 0.20;
+    const rightW = m.cvW * 0.15;
+    const rightTop = m.cvH * 0.42;
+    const rightBot = m.cvH * 0.80;
+
+    // Area atas (header Shorts)
+    ovCtx.fillRect(m.offX, m.offY, m.cvW, topH);
+    ovCtx.beginPath();
+    ovCtx.moveTo(m.offX, m.offY + topH);
+    ovCtx.lineTo(m.offX + m.cvW, m.offY + topH);
+    ovCtx.stroke();
+
+    // Area tombol kanan (Like / Comment / Share / Remix)
+    ovCtx.fillRect(m.offX + m.cvW - rightW, m.offY + rightTop, rightW, rightBot - rightTop);
+    ovCtx.strokeRect(m.offX + m.cvW - rightW, m.offY + rightTop, rightW, rightBot - rightTop);
+
+    // Area bawah (Nama Channel / Judul / Audio)
+    ovCtx.fillRect(m.offX, m.offY + m.cvH - botH, m.cvW, botH);
+    ovCtx.beginPath();
+    ovCtx.moveTo(m.offX, m.offY + m.cvH - botH);
+    ovCtx.lineTo(m.offX + m.cvW, m.offY + m.cvH - botH);
+    ovCtx.stroke();
+
+    ovCtx.setLineDash([]);
+    ovCtx.font = "600 10px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+    ovCtx.fillStyle = "rgba(229, 232, 238, 0.72)";
+    ovCtx.textAlign = "left";
+    ovCtx.textBaseline = "middle";
+    ovCtx.fillText("Area Aman Atas", m.offX + 8, m.offY + topH / 2);
+    ovCtx.fillText("Area Judul & Caption Shorts", m.offX + 8, m.offY + m.cvH - botH / 2);
+    ovCtx.textAlign = "center";
+    ovCtx.fillText("UI", m.offX + m.cvW - rightW / 2, m.offY + (rightTop + rightBot) / 2);
+    ovCtx.restore();
+  }
+
+  if (isPlaying) return;
 
   // Garis bantu snap magnetik (tengah & 4 pinggir batas layar)
   ovCtx.save();
@@ -4360,6 +4654,7 @@ async function startAudioFrom(offsetSec) {
 
   const now = audioCtx.currentTime;
   for (const clip of project.audioClips) {
+    if (isTrackMuted("audio", clip.trackIndex ?? 0)) continue;
     const clipEnd = clip.start + clip.duration;
     if (clipEnd <= offsetSec) continue;
     const buf = await getAudioBuffer(clip.url);
@@ -4399,7 +4694,7 @@ async function startPlayback() {
   if (currentTime >= total - 0.05) currentTime = 0;
   isPlaying = true;
   ovCtx.clearRect(0, 0, previewOverlay.width, previewOverlay.height);
-  playPauseBtn.textContent = "⏸";
+  playPauseBtn.innerHTML = UI_ICONS.pause;
   playStartWall = performance.now();
   playStartTimeline = currentTime;
   await startAudioFrom(currentTime);
@@ -4421,7 +4716,7 @@ async function startPlayback() {
 
 function pausePlayback() {
   isPlaying = false;
-  playPauseBtn.textContent = "▶";
+  playPauseBtn.innerHTML = UI_ICONS.play;
   if (rafId) cancelAnimationFrame(rafId);
   stopAllAudioNodes();
   pauseAllVideos();
@@ -4492,9 +4787,9 @@ async function selectWebCodecsConfig(width, height, fps) {
 
 function buildExportAudioTracks() {
   return [
-    ...project.audioClips,
+    ...project.audioClips.filter(c => !isTrackMuted("audio", c.trackIndex ?? 0)),
     ...project.imageClips
-      .filter(c => c.mediaType === "video" && c.hasAudio && !c.muted && (c.volume ?? 100) > 0)
+      .filter(c => c.mediaType === "video" && c.hasAudio && !c.muted && !isTrackMuted("image", c.trackIndex ?? 0) && (c.volume ?? 100) > 0)
       .map(c => ({
         fileName: c.fileName || decodeURIComponent(String(c.url || "").split("/").pop().split("?")[0]),
         start: c.start,
@@ -4644,7 +4939,7 @@ function openExportConfirm() {
     const isLong = totalFrames >= 5000 || totalDuration >= 180;
     exportConfirmWarn.hidden = !isLong;
     if (isLong) {
-      exportConfirmWarn.textContent = `⚠️ Video cukup panjang (${formatTime(totalDuration)} / ${totalFrames.toLocaleString("id-ID")} frame). Proses render bisa makan waktu agak lama — tapi tenang, nanti tetap bisa di-batalin lewat tombol "⛔ Batal Export".`;
+      exportConfirmWarn.textContent = `Video cukup panjang (${formatTime(totalDuration)} / ${totalFrames.toLocaleString("id-ID")} frame). Proses render bisa makan waktu agak lama — tenang, nanti tetap bisa di-batalin lewat tombol "Batal Export".`;
     }
   }
   if (exportConfirmModal) {
@@ -5001,7 +5296,7 @@ async function startExportRender() {
   barEl.style.width = "0%";
   if (exportCancelBtn) {
     exportCancelBtn.disabled = false;
-    exportCancelBtn.textContent = "⛔ Batal Export";
+    exportCancelBtn.textContent = "Batal Export";
   }
 
   isExporting = true;
@@ -5057,7 +5352,7 @@ async function startExportRender() {
       if (cancelRes && !cancelRes.ok) {
         showToast("Export dihentikan. Restart server kalau proses FFmpeg lama masih nyangkut.", true, 4000);
       } else {
-        showToast("⛔ Export dibatalkan — file sementara udah dibersihin.");
+        showToast("Export dibatalkan — file sementara udah dibersihin.");
       }
       return;
     }
@@ -5075,7 +5370,7 @@ async function startExportRender() {
       if (cancelRes && !cancelRes.ok) {
         showToast("Export dihentikan. Restart server kalau proses FFmpeg lama masih nyangkut.", true, 4000);
       } else {
-        showToast("⛔ Export dibatalkan — file sementara udah dibersihin.");
+        showToast("Export dibatalkan — file sementara udah dibersihin.");
       }
     } else {
       await fetch("/api/export/cancel", { method: "POST" }).catch(() => {});
@@ -5093,7 +5388,7 @@ async function startExportRender() {
     }
     if (exportCancelBtn) {
       exportCancelBtn.disabled = false;
-      exportCancelBtn.textContent = "⛔ Batal Export";
+      exportCancelBtn.textContent = "Batal Export";
     }
     if (wakeLock) wakeLock.release().catch(() => {});
     modal.hidden = true;
@@ -5122,7 +5417,12 @@ window.addEventListener("keydown", e => {
     return;
   }
 
-  // Escape menutup modal kurva / konfirmasi export
+  // Escape menutup modal pilih mode / kurva / konfirmasi export
+  if (e.key === "Escape" && workspaceModeModal && !workspaceModeModal.hidden) {
+    e.preventDefault();
+    workspaceModeModal.hidden = true;
+    return;
+  }
   if (e.key === "Escape" && curveModal && !curveModal.hidden) {
     e.preventDefault();
     closeCurveModal(true);
@@ -5135,7 +5435,7 @@ window.addEventListener("keydown", e => {
   }
 
   // Spasi selalu Play/Pause KECUALI sedang mengetik di kotak teks/textarea (di angka/checkbox/slider/select langsung Play!)
-  if (e.code === "Space" && !isTypingText && !ae?.closest(".modal-backdrop") && (!curveModal || curveModal.hidden) && (!exportConfirmModal || exportConfirmModal.hidden) && !isExporting) {
+  if (e.code === "Space" && !isTypingText && !ae?.closest(".modal-backdrop") && (!workspaceModeModal || workspaceModeModal.hidden) && (!curveModal || curveModal.hidden) && (!exportConfirmModal || exportConfirmModal.hidden) && !isExporting) {
     if (ae && ae !== document.body && typeof ae.blur === "function") ae.blur();
     e.preventDefault();
     isPlaying ? pausePlayback() : startPlayback();
@@ -5173,7 +5473,7 @@ window.addEventListener("keydown", e => {
       if (imageIds.length) parts.push(`${imageIds.length} panel`);
       if (audioIds.length) parts.push(`${audioIds.length} audio`);
       if (textIds.length) parts.push(`${textIds.length} teks`);
-      showToast(`📦 Semua terpilih (${parts.join(" + ")})! Bisa geser bareng, edit filter, atau tekan Delete.`);
+      showToast(`Semua terpilih (${parts.join(" + ")})! Bisa geser bareng, edit filter, atau tekan Delete.`);
     }
     return;
   }
@@ -5226,31 +5526,156 @@ window.addEventListener("keydown", e => {
 });
 
 
-// --- Tarik Tinggi Timeline (Resize Atas/Bawah) ---
+// --- Resizable Panels (Tinggi Timeline + Lebar Media/Inspector/Preview, tersimpan terpisah per mode long/short) ---
 const timelineArea = document.getElementById("timelineArea");
 const timelineResizer = document.getElementById("timelineResizer");
-const savedTlHeight = localStorage.getItem("yora_tl_height");
-if (savedTlHeight) timelineArea.style.height = `${savedTlHeight}px`;
 
-timelineResizer.addEventListener("mousedown", e => {
-  e.preventDefault();
-  timelineResizer.classList.add("dragging");
-  const startY = e.clientY;
-  const startH = timelineArea.getBoundingClientRect().height;
-  const onMove = mv => {
-    const newH = Math.max(150, Math.min(window.innerHeight * 0.75, startH + (startY - mv.clientY)));
-    timelineArea.style.height = `${Math.round(newH)}px`;
-    drawPreviewOverlay();
-  };
-  const onUp = () => {
-    timelineResizer.classList.remove("dragging");
-    localStorage.setItem("yora_tl_height", Math.round(timelineArea.getBoundingClientRect().height));
-    window.removeEventListener("mousemove", onMove);
-    window.removeEventListener("mouseup", onUp);
-  };
-  window.addEventListener("mousemove", onMove);
-  window.addEventListener("mouseup", onUp);
+window.addEventListener("resize", () => {
+  applyWorkspaceCssVars();
+  drawPreviewOverlay();
 });
+
+if (timelineResizer) {
+  timelineResizer.addEventListener("mousedown", e => {
+    e.preventDefault();
+    timelineResizer.classList.add("dragging");
+    const mode = workspaceLayout.mode;
+    const startY = e.clientY;
+    const startH = workspaceLayout[mode].tlH;
+    const onMove = mv => {
+      workspaceLayout[mode].tlH = Math.round(startH + (startY - mv.clientY));
+      applyWorkspaceCssVars();
+      drawPreviewOverlay();
+    };
+    const onUp = () => {
+      timelineResizer.classList.remove("dragging");
+      saveWorkspaceLayout();
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  });
+}
+
+if (leftResizer) {
+  leftResizer.addEventListener("mousedown", e => {
+    e.preventDefault();
+    leftResizer.classList.add("dragging");
+    const mode = workspaceLayout.mode;
+    const startX = e.clientX;
+    if (mode === "short") {
+      const startW = workspaceLayout.short.inspW;
+      const onMove = mv => {
+        workspaceLayout.short.inspW = Math.round(startW - (mv.clientX - startX));
+        applyWorkspaceCssVars();
+        drawPreviewOverlay();
+      };
+      const onUp = () => {
+        leftResizer.classList.remove("dragging");
+        saveWorkspaceLayout();
+        window.removeEventListener("mousemove", onMove);
+        window.removeEventListener("mouseup", onUp);
+      };
+      window.addEventListener("mousemove", onMove);
+      window.addEventListener("mouseup", onUp);
+      return;
+    }
+    const startW = workspaceLayout.long.leftW;
+    const onMove = mv => {
+      workspaceLayout.long.leftW = Math.round(startW + (mv.clientX - startX));
+      applyWorkspaceCssVars();
+      drawPreviewOverlay();
+    };
+    const onUp = () => {
+      leftResizer.classList.remove("dragging");
+      saveWorkspaceLayout();
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  });
+}
+
+if (rightResizer) {
+  rightResizer.addEventListener("mousedown", e => {
+    e.preventDefault();
+    rightResizer.classList.add("dragging");
+    const mode = workspaceLayout.mode;
+    const key = mode === "short" ? "previewW" : "rightW";
+    const startX = e.clientX;
+    const startW = workspaceLayout[mode][key];
+    const onMove = mv => {
+      workspaceLayout[mode][key] = Math.round(startW - (mv.clientX - startX));
+      applyWorkspaceCssVars();
+      drawPreviewOverlay();
+    };
+    const onUp = () => {
+      rightResizer.classList.remove("dragging");
+      saveWorkspaceLayout();
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  });
+}
+
+// --- Modal Pilih Mode Workspace (ala Yora Paint) ---
+function openWorkspaceModeModal(savedDraft = null) {
+  if (!workspaceModeModal) return;
+  const hasDraft = savedDraft ? countClipsIn(savedDraft) > 0 : countClipsIn(project) > 0;
+  if (modeContinueRow) {
+    modeContinueRow.hidden = !hasDraft;
+    if (hasDraft && continueLastProjMeta) {
+      const ref = savedDraft || project;
+      const ratioTxt = (ref.width || 1080) < (ref.height || 1920) ? "9:16" : "16:9";
+      const pCount = ref.imageClips?.length || 0;
+      const tCount = ref.textClips?.length || 0;
+      continueLastProjMeta.textContent = `${ratioTxt} • ${pCount} panel • ${tCount} teks`;
+    }
+  }
+  workspaceModeModal.hidden = false;
+}
+
+if (openModePickerBtn) {
+  openModePickerBtn.addEventListener("click", () => openWorkspaceModeModal());
+}
+if (chooseLongModeBtn) {
+  chooseLongModeBtn.addEventListener("click", () => {
+    applyWorkspaceMode("long", { syncRatio: true, save: true });
+    if (countClipsIn(project) === 0) {
+      project.fps = 60;
+      if (fpsSelect) fpsSelect.value = "60";
+    }
+    if (workspaceModeModal) workspaceModeModal.hidden = true;
+    showToast("Mode Video Panjang (16:9) aktif", false, 1300);
+  });
+}
+if (chooseShortModeBtn) {
+  chooseShortModeBtn.addEventListener("click", () => {
+    applyWorkspaceMode("short", { syncRatio: true, save: true });
+    if (countClipsIn(project) === 0) {
+      project.fps = 60;
+      if (fpsSelect) fpsSelect.value = "60";
+    }
+    if (workspaceModeModal) workspaceModeModal.hidden = true;
+    showToast("Mode Video Pendek (9:16) aktif", false, 1300);
+  });
+}
+if (continueLastProjBtn) {
+  continueLastProjBtn.addEventListener("click", () => {
+    const mode = project.width < project.height ? "short" : "long";
+    applyWorkspaceMode(mode, { syncRatio: false, save: true });
+    if (workspaceModeModal) workspaceModeModal.hidden = true;
+  });
+}
+if (workspaceModeModal) {
+  workspaceModeModal.addEventListener("click", e => {
+    if (e.target === workspaceModeModal) workspaceModeModal.hidden = true;
+  });
+}
 
 // --- Auto-Save & Restore Project ke Browser + Harddisk PC (autosave_project.json) ---
 const PROJ_STORAGE_KEY = "yora_video_studio_project_v1";
@@ -5274,6 +5699,7 @@ function buildProjectPayload() {
     imageClips: project.imageClips,
     textClips: project.textClips,
     audioClips: project.audioClips,
+    mutedTracks: project.mutedTracks || { image: {}, audio: {} },
     watermark: project.watermark
   };
 }
@@ -5293,10 +5719,10 @@ function saveProjectState(silent = true, forceDisk = false, allowClear = false) 
         headers: { "Content-Type": "application/json" },
         body: str
       }).then(() => {
-        if (autoSaveBadge) autoSaveBadge.textContent = "✓ Tersimpan di PC";
+        if (autoSaveBadge) autoSaveBadge.textContent = "Tersimpan";
       }).catch(() => {});
     }
-    if (!silent) showToast("💾 Project tersimpan aman di PC!");
+    if (!silent) showToast("Project tersimpan aman di PC!");
   } catch (_) {}
 }
 
@@ -5333,6 +5759,10 @@ async function restoreProjectState() {
     const maxUsedText = project.textClips.reduce((m, x) => Math.max(m, x.trackIndex ?? 0), 0);
     project.textTrackCount = Math.max(saved.textTrackCount || 1, maxUsedText + 1);
     project.audioClips = saved.audioClips || [];
+    project.mutedTracks = {
+      image: (saved.mutedTracks?.image && typeof saved.mutedTracks.image === "object") ? { ...saved.mutedTracks.image } : {},
+      audio: (saved.mutedTracks?.audio && typeof saved.mutedTracks.audio === "object") ? { ...saved.mutedTracks.audio } : {}
+    };
     if (saved.watermark) project.watermark = { ...project.watermark, ...saved.watermark };
     syncWatermarkBtn();
     lastSavedHash = JSON.stringify(buildProjectPayload());
@@ -5342,9 +5772,13 @@ async function restoreProjectState() {
     }
     renderTimeline();
     renderPreview();
+    openWorkspaceModeModal(saved);
   } catch (_) {}
   finally {
     isRestored = true;
+    if (workspaceModeModal && workspaceModeModal.hidden && countClipsIn(project) === 0) {
+      openWorkspaceModeModal(null);
+    }
   }
 }
 
@@ -5358,6 +5792,7 @@ document.getElementById("clearProjBtn").addEventListener("click", async () => {
   project.imageTrackCount = 1;
   project.textTrackCount = 1;
   project.audioTrackCount = 2;
+  project.mutedTracks = { image: {}, audio: {} };
   selected = null;
   currentTime = 0;
   saveProjectState(true, true, true);
@@ -5371,6 +5806,7 @@ document.getElementById("clearProjBtn").addEventListener("click", async () => {
   syncInspector();
   renderTimeline();
   renderPreview();
+  openWorkspaceModeModal(null);
 });
 
 // Auto-save hemat berbasis perubahan (dirty flag + debounce 1,8 detik, 0% CPU saat diam)
@@ -5399,8 +5835,11 @@ const wmOpacityVal = document.getElementById("wmOpacityVal");
 
 function syncWatermarkBtn() {
   if (!watermarkBtn) return;
-  watermarkBtn.classList.toggle("active-toggle", Boolean(project.watermark?.enabled));
-  watermarkBtn.textContent = project.watermark?.enabled ? "🏷️ Watermark: ON" : "🏷️ Watermark";
+  const enabled = Boolean(project.watermark?.enabled);
+  watermarkBtn.classList.toggle("active-toggle", enabled);
+  const lbl = watermarkBtn.querySelector("span");
+  if (lbl) lbl.textContent = enabled ? "Watermark: ON" : "Watermark";
+  else watermarkBtn.textContent = enabled ? "Watermark: ON" : "Watermark";
 }
 
 watermarkBtn.addEventListener("click", () => {
@@ -5438,7 +5877,7 @@ document.getElementById("wmCloseBtn").addEventListener("click", () => {
   updateWatermarkFromUI();
   saveProjectState(true, true);
   watermarkModal.hidden = true;
-  showToast(project.watermark.enabled ? "🏷️ Watermark aktif!" : "Watermark dimatikan.");
+  showToast(project.watermark.enabled ? "Watermark aktif!" : "Watermark dimatikan.");
 });
 watermarkModal.addEventListener("click", e => {
   if (e.target === watermarkModal) watermarkModal.hidden = true;
@@ -5463,8 +5902,12 @@ if (moreMenuBtn && moreMenuDrop) {
     if (willShow) {
       const r = moreMenuBtn.getBoundingClientRect();
       const dropW = moreMenuDrop.offsetWidth || 205;
-      const left = Math.max(8, Math.min(window.innerWidth - dropW - 8, r.right - dropW));
-      moreMenuDrop.style.top = `${Math.round(r.bottom + 6)}px`;
+      const dropH = moreMenuDrop.offsetHeight || 180;
+      const preferLeft = r.left < window.innerWidth / 2 ? r.left : (r.right - dropW);
+      const left = Math.max(8, Math.min(window.innerWidth - dropW - 8, preferLeft));
+      const openUp = r.bottom > window.innerHeight * 0.5 || (window.innerHeight - r.bottom) < (dropH + 16);
+      const top = openUp ? Math.max(8, r.top - dropH - 6) : (r.bottom + 6);
+      moreMenuDrop.style.top = `${Math.round(top)}px`;
       moreMenuDrop.style.left = `${Math.round(left)}px`;
       moreMenuDrop.style.right = "auto";
     }
@@ -5615,7 +6058,7 @@ document.getElementById("cropApplyBtn").addEventListener("click", () => {
   syncInspector();
   renderPreview();
   saveProjectState(true);
-  showToast("✂️ Crop diterapkan", false, 900);
+  showToast("Crop diterapkan", false, 900);
 });
 
 // Auto-refresh Folder Panel real-time via fs.watch SSE (0% polling saat diam!)
@@ -5756,7 +6199,7 @@ window.addEventListener("focus", () => {
       if (imgCount) parts.push(`${imgCount} gambar`);
       if (vidCount) parts.push(`${vidCount} video`);
       if (audCount) parts.push(`${audCount} audio`);
-      showToast(`📥 ${parts.join(", ")} masuk Timeline!`, false, 1500);
+      showToast(`${parts.join(", ")} masuk Timeline!`, false, 1500);
     } else if (skipCount > 0) {
       showToast("Format file belum didukung (gunakan PNG/JPG/WEBP, MP4/WEBM/MOV, atau MP3/WAV/M4A).", true);
     }
@@ -5852,16 +6295,16 @@ if (shutdownServerBtn) {
       whisperReady = Boolean(info.ready);
       if (whisperReady) {
         whisperStatusBox.className = "whisper-status ok";
-        whisperStatusBox.textContent = `✓ Whisper lokal siap! (${info.exeName} • ${info.modelName})`;
+        whisperStatusBox.textContent = `Whisper lokal siap! (${info.exeName} • ${info.modelName})`;
         whisperGuideBox.hidden = true;
       } else {
         whisperStatusBox.className = "whisper-status warn";
         if (!info.hasExe && !info.hasModel) {
-          whisperStatusBox.textContent = "⚠️ Whisper lokal belum terpasang (butuh whisper-cli.exe + ggml-small.bin di folder whisper/).";
+          whisperStatusBox.textContent = "Whisper lokal belum terpasang (butuh whisper-cli.exe + ggml-small.bin di folder whisper/).";
         } else if (!info.hasExe) {
-          whisperStatusBox.textContent = `⚠️ Model ${info.modelName} sudah ada, tinggal taruh whisper-cli.exe di folder whisper/.`;
+          whisperStatusBox.textContent = `Model ${info.modelName} sudah ada, tinggal taruh whisper-cli.exe di folder whisper/.`;
         } else {
-          whisperStatusBox.textContent = `⚠️ ${info.exeName} sudah ada, tinggal taruh file model (.bin, misal ggml-small.bin) di folder whisper/.`;
+          whisperStatusBox.textContent = `${info.exeName} sudah ada, tinggal taruh file model (.bin, misal ggml-small.bin) di folder whisper/.`;
         }
         whisperGuideBox.hidden = false;
       }
@@ -5898,7 +6341,7 @@ if (shutdownServerBtn) {
     const f = e.target.files?.[0];
     if (!f) return;
     loadedSrtContent = await f.text();
-    srtFileName.textContent = `✓ ${f.name}`;
+    srtFileName.textContent = `${f.name}`;
     srtPasteInput.value = loadedSrtContent.slice(0, 1200) + (loadedSrtContent.length > 1200 ? "\n..." : "");
   });
 
@@ -6098,7 +6541,7 @@ if (shutdownServerBtn) {
     renderTimeline();
     renderPreview();
     autoSubModal.hidden = true;
-    showToast(`✓ ${newClips.length} klip subtitle (${label}) langsung masuk Timeline!`);
+    showToast(`${newClips.length} klip subtitle (${label}) langsung masuk Timeline!`);
   }
 
   // --- Tombol: Generate via Whisper Lokal ---
@@ -6144,7 +6587,7 @@ if (shutdownServerBtn) {
       });
       applyGeneratedClips(clips, `Whisper ${data.modelName || ""}`.trim());
     } catch (err) {
-      autoSubProgress.textContent = `❌ ${err.message}`;
+      autoSubProgress.textContent = `${err.message}`;
       showToast(`Auto-Subtitle gagal: ${err.message}`);
     } finally {
       runAutoSubBtn.disabled = false;

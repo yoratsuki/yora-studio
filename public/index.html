@@ -5,101 +5,196 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Yora Studio</title>
   <link rel="icon" type="image/x-icon" href="favicon.ico" />
-  <link rel="stylesheet" href="style.css?v=530" />
+  <link rel="stylesheet" href="style.css?v=550" />
 </head>
-<body>
+<body data-workspace="long">
   <header class="topbar">
-    <div class="brand">
-      <span class="logo">🎬 Yora Studio <small style="color:#22d3ee;font-weight:600">v5.3.0</small></span>
-      <div class="ratio-switch">
-        <button id="ratio916" class="ratio-btn active">9:16</button>
-        <button id="ratio169" class="ratio-btn">16:9</button>
+    <div class="tb-zone tb-left">
+      <div class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none">
+          <rect x="2" y="2" width="20" height="20" rx="6" fill="#22262F" stroke="rgba(98,196,245,0.45)" stroke-width="1.2"/>
+          <path d="M8.5 7.5L12 12.2L15.5 7.5" stroke="#62C4F5" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M12 12.2V16.8" stroke="#E5E8EE" stroke-width="2" stroke-linecap="round"/>
+        </svg>
+      </div>
+      <div class="brand-stack">
+        <span class="logo">Yora Studio <small class="ver-pill">v5.5.0</small></span>
+        <span id="projectNameLabel" class="proj-name-label" title="Klik untuk ganti nama tampilan proyek">Proyek Aktif</span>
       </div>
     </div>
 
-    <div class="top-actions">
-      <button id="addTextBtn" class="btn secondary" title="Tambah subtitle / teks baru">➕ Teks</button>
-      <button id="autoSubBtn" class="btn secondary" title="Auto-Subtitle (Whisper Lokal) &amp; Import .SRT">🎤 Subtitle</button>
-      <label class="btn secondary file-btn" title="Import VO/BGM atau pilih Video untuk ekstrak audionya">
-        🎵 Audio
-        <input id="audioUploadInput" type="file" accept="audio/*,video/mp4,video/webm,video/quicktime,video/x-matroska,.mp4,.webm,.mov,.mkv,.m4v,.avi" multiple hidden />
-      </label>
-      <label class="btn secondary file-btn" title="Import gambar tambahan">
-        🖼️ Gambar
-        <input id="imageUploadInput" type="file" accept="image/*" multiple hidden />
-      </label>
-      <label class="btn secondary file-btn" title="Import file video jadi (Outro / Intro / Klip MP4)">
-        🎬 Video
-        <input id="videoUploadInput" type="file" accept="video/mp4,video/webm,video/quicktime,video/x-matroska,.mp4,.webm,.mov,.mkv,.m4v,.avi" hidden />
-      </label>
-
-
-      <div class="more-menu-wrap">
-        <button id="moreMenuBtn" class="btn secondary icon-btn" title="Menu Proyek, Watermark &amp; Font">⋯</button>
-        <div id="moreMenuDrop" class="more-menu-drop" hidden>
-          <button id="watermarkBtn" class="menu-item" title="Atur Watermark channel">🏷️ Watermark</button>
-          <button id="openFontsBtn" class="menu-item">🔤 Buka Folder Font</button>
-          <button id="saveProjBtn" class="menu-item">💾 Simpan Proyek ke PC</button>
-          <button id="clearProjBtn" class="menu-item danger-item">🗑️ Mulai Proyek Baru</button>
-        </div>
+    <div class="tb-zone tb-center">
+      <div class="ratio-switch" role="tablist" aria-label="Pilih Mode Workspace">
+        <button id="ratio169" class="ratio-btn" type="button" title="Mode Video Panjang (1920x1080)">
+          <svg class="ui-ico" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="2"/></svg>
+          <span>Video Panjang 16:9</span>
+        </button>
+        <button id="ratio916" class="ratio-btn active" type="button" title="Mode Video Pendek / Shorts (1080x1920)">
+          <svg class="ui-ico" viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="2"/></svg>
+          <span>Video Pendek 9:16</span>
+        </button>
       </div>
+    </div>
 
+    <div class="tb-zone tb-right-top">
+      <span id="autoSaveBadge" class="autosave-badge" title="Auto-Save aktif di PC &amp; Browser">Tersimpan</span>
+      <button id="undoBtn" class="btn small icon-btn top-ghost" title="Undo (Ctrl+Z)" aria-label="Undo">
+        <svg class="ui-ico" viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>
+      </button>
+      <button id="redoBtn" class="btn small icon-btn top-ghost" title="Redo (Ctrl+Y / Ctrl+Shift+Z)" aria-label="Redo">
+        <svg class="ui-ico" viewBox="0 0 24 24"><path d="M15 14l5-5-5-5"/><path d="M4 20v-7a4 4 0 0 1 4-4h12"/></svg>
+      </button>
       <span class="top-divider"></span>
-      <span id="autoSaveBadge" class="autosave-badge" title="Auto-Save aktif di PC &amp; Browser">✓ Tersimpan</span>
       <select id="fpsSelect" class="fps-select" title="Framerate Export (1080p)">
         <option value="30">30 fps</option>
         <option value="60">60 fps</option>
       </select>
-      <button id="exportBtn" class="btn primary">⬇️ Export</button>
-      <button id="shutdownServerBtn" class="btn icon-btn danger-icon" title="Matikan Server Yora Studio (project tetap tersimpan aman)">⏻</button>
+      <button id="exportBtn" class="btn primary export-top-btn">
+        <svg class="ui-ico" viewBox="0 0 24 24"><path d="M12 15V3"/><path d="M7 10l5 5 5-5"/><path d="M5 20h14"/></svg>
+        <span>Ekspor</span>
+      </button>
+      <span class="top-yora-mini" title="Yora Studio" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none">
+          <path d="M7.5 6.5L12 12.2L16.5 6.5" stroke="#62C4F5" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M12 12.2V17.5" stroke="#8F98A8" stroke-width="2.2" stroke-linecap="round"/>
+        </svg>
+      </span>
+      <button id="shutdownServerBtn" class="btn icon-btn danger-icon" title="Matikan Server Yora Studio (project tetap tersimpan aman)" aria-label="Tutup Server">
+        <svg class="ui-ico" viewBox="0 0 24 24"><path d="M12 2v10"/><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/></svg>
+      </button>
     </div>
   </header>
 
-  <div class="main-area">
-    <!-- Panel Kiri: Folder Browser & Media -->
-    <aside class="left-panel">
-      <div class="panel-tabs">
-        <button class="tab-btn active" data-tab="folder">📂 Panel</button>
-        <button class="tab-btn" data-tab="video">🎬 Video</button>
-        <button class="tab-btn" data-tab="audio">🎵 Audio</button>
+  <div class="main-area" id="workspaceGrid">
+    <!-- Panel Kiri: Aset Manga -->
+    <aside class="left-panel" id="assetsPanel">
+      <div class="panel-head">
+        <span class="panel-title">Aset Manga</span>
+        <div class="panel-head-actions">
+          <button id="assetSettingsBtn" type="button" class="btn tiny icon-btn ghost-icon" title="Pengaturan Folder Panel &amp; AI HD" aria-label="Pengaturan Aset">
+            <svg class="ui-ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1.02 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          </button>
+        </div>
       </div>
 
-      <div id="tab-folder" class="tab-content active">
+      <div id="assetSettingsDrawer" class="asset-settings-drawer" hidden>
         <div class="folder-bar">
           <input id="folderPathInput" type="text" placeholder="Alamat folder import_panels..." />
           <button id="setFolderBtn" class="btn small">Muat</button>
-          <button id="refreshFolderBtn" class="btn small" title="Refresh isi folder sekarang">↻</button>
+          <button id="refreshFolderBtn" class="btn small icon-btn" title="Refresh isi folder sekarang" aria-label="Refresh Folder">
+            <svg class="ui-ico" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+          </button>
         </div>
         <div class="folder-status-bar" id="folderAutoStatus" title="Folder panel dipantau real-time (0% polling saat diam)">
           <span class="auto-dot" id="folderAutoDot"></span>
           <span id="folderAutoText">Auto-sync real-time</span>
         </div>
         <div class="hd-tools-bar" id="hdToolsBar">
-          <button id="hdAllPanelsBtn" class="btn tiny cyan" title="Haluskan &amp; HD-kan semua panel di folder pakai Waifu2x / Real-CUGAN">✨ HD Semua</button>
+          <button id="hdAllPanelsBtn" class="btn tiny" title="Haluskan &amp; HD-kan semua panel di folder pakai Waifu2x / Real-CUGAN">
+            <svg class="ui-ico" viewBox="0 0 24 24"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/></svg>
+            <span>HD Semua</span>
+          </button>
           <label class="hd-auto-toggle" title="Otomatis proses HD saat ada panel baru masuk folder">
             <input id="autoHdChk" type="checkbox" />
             <span>Auto HD</span>
           </label>
-          <button id="hdSetupBtn" class="btn tiny" title="Cek status mesin AI HD &amp; buka folder tools/">⚙️</button>
+          <button id="hdSetupBtn" class="btn tiny icon-btn" title="Cek status mesin AI HD &amp; buka folder tools/" aria-label="Setup AI HD">
+            <svg class="ui-ico" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+          </button>
         </div>
+      </div>
+
+      <div class="panel-tabs">
+        <button class="tab-btn active" data-tab="folder">Panel</button>
+        <button class="tab-btn" data-tab="video">Video</button>
+        <button class="tab-btn" data-tab="audio">Audio</button>
+      </div>
+
+      <div id="tab-folder" class="tab-content active">
         <div class="media-grid" id="folderGrid"></div>
       </div>
 
       <div id="tab-video" class="tab-content">
         <div class="audio-list" id="videoList">
-          <p class="empty-hint">Belum ada video. Klik "🎬 Video" di atas untuk impor MP4/MKV/WEBM/MOV.</p>
+          <p class="empty-hint">Belum ada video. Klik ikon Video di bawah untuk impor MP4/MKV/WEBM/MOV.</p>
         </div>
       </div>
 
       <div id="tab-audio" class="tab-content">
         <div class="audio-list" id="audioList">
-          <p class="empty-hint">Klik "Import Audio" di atas untuk memasukkan rekaman suara (VO) atau musik.</p>
+          <p class="empty-hint">Klik ikon Audio di bawah untuk memasukkan rekaman suara (VO) atau musik.</p>
+        </div>
+      </div>
+
+      <div class="asset-action-bar" aria-label="Tambah Media &amp; Menu">
+        <button id="addTextBtn" class="btn tiny asset-act-btn" title="Tambah subtitle / teks baru">
+          <svg class="ui-ico" viewBox="0 0 24 24"><path d="M4 7V5h16v2"/><path d="M12 5v14"/><path d="M9 19h6"/></svg>
+          <span>Teks</span>
+        </button>
+        <button id="autoSubBtn" class="btn tiny asset-act-btn" title="Auto-Subtitle (Whisper Lokal) &amp; Import .SRT">
+          <svg class="ui-ico" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><path d="M12 17v4"/><path d="M8 21h8"/></svg>
+          <span>Sub</span>
+        </button>
+        <label class="btn tiny asset-act-btn file-btn" title="Import VO/BGM atau pilih Video untuk ekstrak audionya">
+          <svg class="ui-ico" viewBox="0 0 24 24"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+          <span>Audio</span>
+          <input id="audioUploadInput" type="file" accept="audio/*,video/mp4,video/webm,video/quicktime,video/x-matroska,.mp4,.webm,.mov,.mkv,.m4v,.avi" multiple hidden />
+        </label>
+        <label class="btn tiny asset-act-btn file-btn" title="Import gambar tambahan">
+          <svg class="ui-ico" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 15l-5-5L5 20"/></svg>
+          <span>Gbr</span>
+          <input id="imageUploadInput" type="file" accept="image/*" multiple hidden />
+        </label>
+        <label class="btn tiny asset-act-btn file-btn" title="Import file video jadi (Outro / Intro / Klip MP4)">
+          <svg class="ui-ico" viewBox="0 0 24 24"><rect x="3" y="5" width="14" height="14" rx="2"/><path d="M17 9l4-2v10l-4-2V9z"/></svg>
+          <span>Vid</span>
+          <input id="videoUploadInput" type="file" accept="video/mp4,video/webm,video/quicktime,video/x-matroska,.mp4,.webm,.mov,.mkv,.m4v,.avi" hidden />
+        </label>
+        <div class="more-menu-wrap">
+          <button id="moreMenuBtn" class="btn tiny icon-btn asset-act-btn" title="Menu Proyek, Watermark &amp; Font" aria-label="Menu Lainnya">
+            <svg class="ui-ico" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.5" fill="currentColor" stroke="none"/></svg>
+          </button>
+          <div id="moreMenuDrop" class="more-menu-drop" hidden>
+            <button id="openModePickerBtn" class="menu-item">
+              <svg class="ui-ico" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="18" height="7" rx="1"/></svg>
+              <span>Pilih Mode Workspace</span>
+            </button>
+            <button id="watermarkBtn" class="menu-item" title="Atur Watermark channel">
+              <svg class="ui-ico" viewBox="0 0 24 24"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><circle cx="7" cy="7" r="1.5" fill="currentColor" stroke="none"/></svg>
+              <span>Watermark</span>
+            </button>
+            <button id="openFontsBtn" class="menu-item">
+              <svg class="ui-ico" viewBox="0 0 24 24"><path d="M4 20h16"/><path d="M7 16L12 4l5 12"/><path d="M8.8 12h6.4"/></svg>
+              <span>Buka Folder Font</span>
+            </button>
+            <button id="saveProjBtn" class="menu-item">
+              <svg class="ui-ico" viewBox="0 0 24 24"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><path d="M17 21v-8H7v8"/><path d="M7 3v5h8"/></svg>
+              <span>Simpan Proyek ke PC</span>
+            </button>
+            <button id="clearProjBtn" class="menu-item danger-item">
+              <svg class="ui-ico" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>
+              <span>Mulai Proyek Baru</span>
+            </button>
+          </div>
         </div>
       </div>
     </aside>
 
-    <!-- Tengah: Live Preview Canvas -->
+    <div id="leftResizer" class="panel-resizer panel-resizer-v" title="Tarik untuk atur lebar panel"></div>
+
+    <!-- Live Preview Canvas (tengah di Long, kolom kanan penuh di Short) -->
     <section class="preview-stage" id="previewStage">
+      <div class="panel-head">
+        <span id="previewPanelTitle" class="panel-title">Preview 16:9</span>
+        <div class="panel-head-actions">
+          <span id="previewPanelMeta" class="panel-meta">1920x1080</span>
+          <button id="safeZoneBtn" class="btn tiny safe-zone-btn" type="button" title="Tampilkan garis bantu Safe Zone YouTube Shorts (tidak ikut ke-render saat ekspor)">
+            <svg class="ui-ico" viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2" stroke-dasharray="3 2"/><path d="M4 16h16"/></svg>
+            <span>Safe Zone</span>
+          </button>
+        </div>
+      </div>
+
       <div id="toast" class="toast" hidden></div>
       <div class="canvas-holder" id="canvasHolder">
         <canvas id="previewCanvas" width="1080" height="1920"></canvas>
@@ -107,28 +202,36 @@
       </div>
 
       <div class="transport-bar">
-        <div class="tb-group">
-          <button id="playPauseBtn" class="btn primary small icon-btn" title="Play / Pause (Space)">▶</button>
-          <button id="quickFillBtn" class="btn small cyan" title="Perbesar gambar terpilih otomatis pas penuh layar">⛶ Pas</button>
-          <button id="quickMirrorBtn" class="btn small icon-btn" title="Mirror / Balik Horizontal gambar terpilih">⇄</button>
-        </div>
-        <span class="tb-sep"></span>
-        <div class="tb-group">
-          <button id="trimLeftBtn" class="tb-btn icon" title="Potong &amp; buang bagian kiri playhead (Shortcut: Q)">⇤</button>
-          <button id="splitBtn" class="btn small icon-btn" title="Split / Potong klip di garis merah (Shortcut: B)">✂️</button>
-          <button id="trimRightBtn" class="tb-btn icon" title="Potong &amp; buang bagian kanan playhead (Shortcut: W)">⇥</button>
-          <button id="undoBtn" class="btn small icon-btn" title="Undo (Ctrl+Z)">↩</button>
-          <button id="redoBtn" class="btn small icon-btn" title="Redo (Ctrl+Y / Ctrl+Shift+Z)">↪</button>
-          <button id="copyClipBtn" class="btn small icon-btn" title="Copy klip terpilih (Ctrl+C)">📋</button>
-          <button id="pasteClipBtn" class="btn small icon-btn" title="Paste klip di garis merah (Ctrl+V)">📌</button>
-        </div>
-        <span class="tb-sep"></span>
         <span id="timecodeDisplay" class="timecode">00:00.00 / 00:00.00</span>
+
+        <div class="tb-group tb-center-grp">
+          <button id="trimLeftBtn" class="tb-btn icon" title="Potong &amp; buang bagian kiri playhead (Shortcut: Q)" aria-label="Trim Kiri">
+            <svg class="ui-ico" viewBox="0 0 24 24"><path d="M5 5v14"/><path d="M19 12H9"/><path d="M13 8l-4 4 4 4"/></svg>
+          </button>
+          <button id="splitBtn" class="btn small icon-btn ghost-icon" title="Split / Potong klip di garis biru (Shortcut: B)" aria-label="Split">
+            <svg class="ui-ico" viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4L8.12 15.88"/><path d="M14.47 14.48L20 20"/><path d="M8.12 8.12L12 12"/></svg>
+          </button>
+          <button id="playPauseBtn" class="btn small icon-btn play-main-btn" title="Play / Pause (Space)" aria-label="Play / Pause"><svg class="ui-ico" viewBox="0 0 24 24"><polygon points="6,4 20,12 6,20" fill="currentColor" stroke="none"/></svg></button>
+          <button id="trimRightBtn" class="tb-btn icon" title="Potong &amp; buang bagian kanan playhead (Shortcut: W)" aria-label="Trim Kanan">
+            <svg class="ui-ico" viewBox="0 0 24 24"><path d="M19 5v14"/><path d="M5 12h10"/><path d="M11 8l4 4-4 4"/></svg>
+          </button>
+          <button id="copyClipBtn" class="btn small icon-btn ghost-icon" title="Copy klip terpilih (Ctrl+C)" aria-label="Copy">
+            <svg class="ui-ico" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+          </button>
+          <button id="pasteClipBtn" class="btn small icon-btn ghost-icon" title="Paste klip di garis biru (Ctrl+V)" aria-label="Paste">
+            <svg class="ui-ico" viewBox="0 0 24 24"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V2h6v2"/></svg>
+          </button>
+        </div>
+
         <div class="tb-right">
+          <button id="quickFillBtn" class="btn tiny ghost-btn" title="Perbesar gambar terpilih otomatis pas penuh layar">Pas</button>
+          <button id="quickMirrorBtn" class="btn small icon-btn ghost-icon" title="Mirror / Balik Horizontal gambar terpilih" aria-label="Mirror">
+            <svg class="ui-ico" viewBox="0 0 24 24"><path d="M12 3v18" stroke-dasharray="2 2"/><path d="M9 7L4 12l5 5V7z"/><path d="M15 7l5 5-5 5V7z"/></svg>
+          </button>
           <div class="preview-qual-switch" id="previewQualSwitch" title="Kualitas Preview (tidak mempengaruhi Export 1080p)">
             <button class="qual-btn" data-qual="1" title="1080p penuh (paling tajam)">Raw</button>
-            <button class="qual-btn active" data-qual="0.75" title="Seimbang tajam &amp; enteng">Normal</button>
-            <button class="qual-btn" data-qual="0.5" title="540p — 4x lebih ringan buat edit cepat">Cepat</button>
+            <button class="qual-btn active" data-qual="0.75" title="Seimbang tajam &amp; enteng">Nor</button>
+            <button class="qual-btn" data-qual="0.5" title="540p — 4x lebih ringan buat edit cepat">Cpt</button>
           </div>
           <select id="previewZoomSelect" class="preview-zoom-sel" title="Zoom Layar Preview (atau Ctrl + Scroll di Preview)">
             <option value="1">Fit</option>
@@ -136,31 +239,43 @@
             <option value="0.65">65%</option>
             <option value="0.5">50%</option>
           </select>
-          <label class="zoom-tl" title="Zoom Timeline (Ctrl + Scroll di Timeline)">
-            <span>🔍</span>
-            <input id="tlZoomSlider" type="range" min="10" max="300" value="80" />
-          </label>
-          <button id="tlFitBtn" class="btn tiny" title="Pas-kan seluruh durasi video ke lebar Timeline">⛶ Fit</button>
         </div>
       </div>
     </section>
 
-    <!-- Kanan: Inspector Ringkas & Rapi -->
+    <div id="rightResizer" class="panel-resizer panel-resizer-v" title="Tarik untuk atur lebar panel"></div>
+
+    <!-- Inspektor -->
     <aside class="right-panel" id="inspectorPanel">
+      <div class="panel-head">
+        <span class="panel-title">Inspektor</span>
+      </div>
+
       <div class="inspector-empty" id="inspectorEmpty">
-        Pilih klip di Timeline untuk mengedit.<br /><br /><span style="opacity:.7">💡 Tips: Tarik file gambar atau audio langsung ke layar ini untuk import cepat.</span>
+        <svg class="empty-ico" viewBox="0 0 24 24" width="26" height="26"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 9h6"/><path d="M9 13h4"/></svg>
+        <p>Pilih klip di Timeline untuk mengedit.</p>
+        <span class="empty-sub">Tarik file gambar, video, atau audio langsung ke layar untuk import cepat.</span>
       </div>
 
       <!-- Inspector Gambar & Video -->
       <div id="imageInspector" class="inspector-body" hidden>
         <div class="insp-quick-bar">
-          <button id="cropImgBtn" class="btn small" title="Potong / Crop area gambar ini">✂️ Crop</button>
-          <button id="addKfBtn" class="btn small cyan" title="Tambah Keyframe di garis merah (Shortcut: K)">◆ Keyframe</button>
+          <button id="cropImgBtn" class="btn small" title="Potong / Crop area gambar ini">
+            <svg class="ui-ico" viewBox="0 0 24 24"><path d="M6 2v14a2 2 0 0 0 2 2h14"/><path d="M18 22V8a2 2 0 0 0-2-2H2"/></svg>
+            <span>Crop</span>
+          </button>
+          <button id="addKfBtn" class="btn small" title="Tambah Keyframe di garis biru (Shortcut: K)">
+            <svg class="ui-ico" viewBox="0 0 24 24"><path d="M12 3l9 9-9 9-9-9 9-9z"/></svg>
+            <span>Keyframe</span>
+          </button>
         </div>
 
         <div id="videoClipControls" class="video-clip-box" hidden>
           <div class="video-clip-head">
-            <span>🎬 Klip Video</span>
+            <span class="inline-ico-lbl">
+              <svg class="ui-ico" viewBox="0 0 24 24"><rect x="3" y="5" width="14" height="14" rx="2"/><path d="M17 9l4-2v10l-4-2V9z"/></svg>
+              <span>Klip Video</span>
+            </span>
             <label class="vid-mute-lbl"><input id="vidMuteChk" type="checkbox" /> Mute</label>
           </div>
           <div class="control-row">
@@ -168,11 +283,17 @@
             <input id="vidVolSlider" type="range" min="0" max="200" step="5" value="100" />
             <span id="vidVolVal" class="val-sm">100%</span>
           </div>
-          <button id="extractVideoAudioBtn" class="btn tiny cyan" style="width:100%;justify-content:center;margin-top:4px" title="Ekstrak audio video ke track Audio &amp; otomatis mute klip video">🎵 Pisahkan Audio (Extract)</button>
+          <button id="extractVideoAudioBtn" class="btn tiny" style="width:100%;justify-content:center;margin-top:4px" title="Ekstrak audio video ke track Audio &amp; otomatis mute klip video">
+            <svg class="ui-ico" viewBox="0 0 24 24"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+            <span>Pisahkan Audio</span>
+          </button>
         </div>
 
         <details class="insp-acc" open>
-          <summary class="insp-acc-head"><span>📐 Ukuran &amp; Posisi</span><span class="acc-chev">▾</span></summary>
+          <summary class="insp-acc-head">
+            <span class="acc-title"><svg class="ui-ico" viewBox="0 0 24 24"><path d="M15 3h6v6"/><path d="M9 21H3v-6"/><path d="M21 3l-7 7"/><path d="M3 21l7-7"/></svg><span>Ukuran &amp; Posisi</span></span>
+            <span class="acc-chev">▾</span>
+          </summary>
           <div class="insp-acc-body">
             <div class="control-row">
               <span>Scale</span>
@@ -214,7 +335,10 @@
         </details>
 
         <details class="insp-acc">
-          <summary class="insp-acc-head"><span>🎞️ Gerak &amp; Keyframe</span><span class="acc-chev">▾</span></summary>
+          <summary class="insp-acc-head">
+            <span class="acc-title"><svg class="ui-ico" viewBox="0 0 24 24"><path d="M3 17l6-6 4 4 8-8"/><path d="M17 7h4v4"/></svg><span>Gerak &amp; Keyframe</span></span>
+            <span class="acc-chev">▾</span>
+          </summary>
           <div class="insp-acc-body">
             <div class="quick-motion-row">
               <button class="btn tiny" data-motion="pan-lr">Pan Kiri→Kanan</button>
@@ -238,14 +362,17 @@
         </details>
 
         <details class="insp-acc">
-          <summary class="insp-acc-head"><span>✨ Efek &amp; Tampilan</span><span class="acc-chev">▾</span></summary>
+          <summary class="insp-acc-head">
+            <span class="acc-title"><svg class="ui-ico" viewBox="0 0 24 24"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/></svg><span>Efek &amp; Tampilan</span></span>
+            <span class="acc-chev">▾</span>
+          </summary>
           <div class="insp-acc-body">
             <div class="manga-filter-block">
               <span class="manga-filter-lbl">Filter Tinta Manga</span>
               <div id="mangaFilterSwitch" class="manga-filter-switch" role="group" aria-label="Pilih Filter Manga">
                 <button type="button" class="mf-btn" data-filter="none" title="Tanpa filter (asli)">Polos</button>
-                <button type="button" class="mf-btn" data-filter="ink" title="Tinta hitam pekat tegas + putih bersih, screentone tetap halus">🖋️ Ink Clear</button>
-                <button type="button" class="mf-btn" data-filter="navy" title="Tinta pekat + nuansa biru navy lembut (#0B132B) nyaman di mata">🌌 Yora Navy</button>
+                <button type="button" class="mf-btn" data-filter="ink" title="Tinta hitam pekat tegas + putih bersih, screentone tetap halus">Ink Clear</button>
+                <button type="button" class="mf-btn" data-filter="navy" title="Tinta pekat + nuansa biru navy lembut (#0B132B) nyaman di mata">Yora Navy</button>
               </div>
               <div id="mangaFilterRow" class="control-row sub-opt" hidden>
                 <span>Kuat</span>
@@ -309,15 +436,21 @@
         </details>
 
         <details class="insp-acc">
-          <summary class="insp-acc-head"><span>☁️ Sensor Area</span><span class="acc-chev">▾</span></summary>
+          <summary class="insp-acc-head">
+            <span class="acc-title"><svg class="ui-ico" viewBox="0 0 24 24"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/></svg><span>Sensor Area</span></span>
+            <span class="acc-chev">▾</span>
+          </summary>
           <div class="insp-acc-body">
-            <button id="addCensorBtn" class="btn tiny cyan" style="justify-content:center">+ Tambah Area Sensor</button>
+            <button id="addCensorBtn" class="btn tiny" style="justify-content:center">+ Tambah Area Sensor</button>
             <div id="censorList" class="censor-list"></div>
           </div>
         </details>
 
         <details class="insp-acc">
-          <summary class="insp-acc-head"><span>⏱️ Layer &amp; Waktu</span><span class="acc-chev">▾</span></summary>
+          <summary class="insp-acc-head">
+            <span class="acc-title"><svg class="ui-ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span>Layer &amp; Waktu</span></span>
+            <span class="acc-chev">▾</span>
+          </summary>
           <div class="insp-acc-body">
             <label class="select-row">
               <span>Layer Panel</span>
@@ -331,18 +464,24 @@
         </details>
 
         <div class="insp-footer">
-          <button id="deleteImgClipBtn" class="btn small danger" style="justify-content:center">🗑️ Hapus Klip</button>
+          <button id="deleteImgClipBtn" class="btn small danger" style="justify-content:center">
+            <svg class="ui-ico" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>
+            <span>Hapus Klip</span>
+          </button>
         </div>
       </div>
 
       <!-- Inspector Teks -->
       <div id="textInspector" class="inspector-body" hidden>
         <div id="multiTextBanner" class="multi-text-banner" hidden>
-          <span id="multiTextCount">📦 2 klip teks diblok</span>
+          <span id="multiTextCount">2 klip teks diblok</span>
           <button id="clearMultiTextBtn" class="btn tiny" title="Lepas blok banyak klip">Lepas</button>
         </div>
         <details class="insp-acc" open>
-          <summary class="insp-acc-head"><span>💬 Teks &amp; Warna</span><span class="acc-chev">▾</span></summary>
+          <summary class="insp-acc-head">
+            <span class="acc-title"><svg class="ui-ico" viewBox="0 0 24 24"><path d="M4 7V5h16v2"/><path d="M12 5v14"/><path d="M9 19h6"/></svg><span>Teks &amp; Warna</span></span>
+            <span class="acc-chev">▾</span>
+          </summary>
           <div class="insp-acc-body">
             <textarea id="textContentInput" rows="3" placeholder="Ketik teks subtitle..."></textarea>
             <label class="select-row">
@@ -387,7 +526,10 @@
         </details>
 
         <details class="insp-acc" open>
-          <summary class="insp-acc-head"><span>✨ Karaoke (Kata Aktif)</span><span class="acc-chev">▾</span></summary>
+          <summary class="insp-acc-head">
+            <span class="acc-title"><svg class="ui-ico" viewBox="0 0 24 24"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/></svg><span>Karaoke (Kata Aktif)</span></span>
+            <span class="acc-chev">▾</span>
+          </summary>
           <div class="insp-acc-body">
             <label class="select-row">
               <span>Efek Kata</span>
@@ -412,12 +554,15 @@
                 <button class="swatch-btn k-swatch-btn" data-kcolor="#fb923c" style="background:#fb923c" title="Oranye"></button>
               </div>
             </div>
-            <button id="applyAllTextBtn" class="btn tiny cyan" style="margin-top:2px;justify-content:center">✨ Terapkan Posisi &amp; Style ke Semua</button>
+            <button id="applyAllTextBtn" class="btn tiny" style="margin-top:2px;justify-content:center">Terapkan Posisi &amp; Style ke Semua</button>
           </div>
         </details>
 
         <details class="insp-acc">
-          <summary class="insp-acc-head"><span>🌑 Bayangan &amp; Animasi</span><span class="acc-chev">▾</span></summary>
+          <summary class="insp-acc-head">
+            <span class="acc-title"><svg class="ui-ico" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg><span>Bayangan &amp; Animasi</span></span>
+            <span class="acc-chev">▾</span>
+          </summary>
           <div class="insp-acc-body">
             <label class="toggle-row">
               <input id="txtShadowChk" type="checkbox" checked />
@@ -439,7 +584,7 @@
             </label>
             <label class="toggle-row">
               <input id="txtType1Chk" type="checkbox" />
-              <span>⌨️ Animasi Ketik (Type 1 — Masuk)</span>
+              <span>Animasi Ketik (Type 1 — Masuk)</span>
             </label>
             <div id="txtType1DurRow" class="control-row sub-opt" hidden>
               <span>Durasi Ketik (dtk)</span>
@@ -449,7 +594,10 @@
         </details>
 
         <details class="insp-acc">
-          <summary class="insp-acc-head"><span>⏱️ Posisi &amp; Waktu</span><span class="acc-chev">▾</span></summary>
+          <summary class="insp-acc-head">
+            <span class="acc-title"><svg class="ui-ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span>Posisi &amp; Waktu</span></span>
+            <span class="acc-chev">▾</span>
+          </summary>
           <div class="insp-acc-body">
             <label class="select-row">
               <span>Layer Teks</span>
@@ -467,15 +615,18 @@
         </details>
 
         <div class="insp-footer row-2">
-          <button id="dupTextBtn" class="btn small" style="justify-content:center">➕ Duplikat</button>
-          <button id="deleteTxtClipBtn" class="btn small danger" style="justify-content:center">🗑️ Hapus</button>
+          <button id="dupTextBtn" class="btn small" style="justify-content:center">Duplikat</button>
+          <button id="deleteTxtClipBtn" class="btn small danger" style="justify-content:center">Hapus</button>
         </div>
       </div>
 
       <!-- Inspector Audio -->
       <div id="audioInspector" class="inspector-body" hidden>
         <div class="insp-section">
-          <div class="insp-title">🔊 Audio / Voice Over</div>
+          <div class="insp-title inline-ico-lbl">
+            <svg class="ui-ico" viewBox="0 0 24 24"><path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
+            <span>Audio / Voice Over</span>
+          </div>
           <div id="audioClipName" class="sub-label"></div>
           <div class="control-row">
             <span>Volume</span>
@@ -496,65 +647,77 @@
           </div>
         </div>
         <div class="insp-footer row-2">
-          <button id="snapAudZeroBtn" class="btn small" style="justify-content:center">⏮ Ke 0s</button>
-          <button id="deleteAudClipBtn" class="btn small danger" style="justify-content:center">🗑️ Hapus</button>
+          <button id="snapAudZeroBtn" class="btn small" style="justify-content:center">Ke 0s</button>
+          <button id="deleteAudClipBtn" class="btn small danger" style="justify-content:center">Hapus</button>
         </div>
       </div>
     </aside>
+
+    <!-- Timeline Bawah (direct child of #workspaceGrid agar adaptif Long & Short) -->
+    <div id="timelineResizer" class="timeline-resizer panel-resizer panel-resizer-h" title="Tarik ke atas/bawah untuk atur tinggi Timeline"></div>
+    <section class="timeline-area" id="timelineArea">
+      <div class="panel-head timeline-head">
+        <span class="panel-title">Timeline</span>
+        <div class="panel-head-actions">
+          <label class="zoom-tl" title="Zoom Timeline (Ctrl + Scroll di Timeline)">
+            <svg class="ui-ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.35-4.35"/></svg>
+            <input id="tlZoomSlider" type="range" min="10" max="300" value="80" />
+          </label>
+          <button id="tlFitBtn" class="btn tiny ghost-btn" title="Pas-kan seluruh durasi video ke lebar Timeline">Fit</button>
+        </div>
+      </div>
+      <div class="timeline-body">
+        <div class="track-labels" id="trackLabels">
+          <div class="tl-ruler-spacer">
+            <button id="addTextTrackBtn" class="btn tiny" title="Tambah layer teks baru di atas">+ Teks</button>
+            <button id="addImageTrackBtn" class="btn tiny" title="Tambah layer panel di atas">+ Panel</button>
+            <button id="addAudioTrackBtn" class="btn tiny" title="Tambah track audio baru">+ Audio</button>
+          </div>
+          <div id="textTrackLabels"></div>
+          <div id="imageTrackLabels"></div>
+          <div id="audioTrackLabels"></div>
+        </div>
+        <div class="timeline-scroll" id="timelineScroll">
+          <div class="timeline-canvas" id="timelineCanvas">
+            <div class="ruler" id="timelineRuler"></div>
+            <div id="textTracksContainer"></div>
+            <div id="imageTracksContainer"></div>
+            <div id="audioTracksContainer"></div>
+            <div class="snap-guide" id="snapGuide" hidden></div>
+            <div class="tl-marquee-box" id="tlMarqueeBox" hidden></div>
+            <div class="playhead-grab" id="playheadGrab"></div>
+            <div class="playhead" id="playhead"><span id="playheadBadge" class="playhead-badge">00:00.00</span></div>
+          </div>
+        </div>
+      </div>
+    </section>
   </div>
 
-  <!-- Timeline Bawah -->
-  <div id="timelineResizer" class="timeline-resizer" title="Tarik ke atas/bawah untuk atur tinggi Timeline"></div>
-  <section class="timeline-area" id="timelineArea">
-    <div class="track-labels" id="trackLabels">
-      <div class="tl-ruler-spacer">
-        <button id="addTextTrackBtn" class="btn tiny" title="Tambah layer teks baru di atas">+ Teks</button>
-        <button id="addImageTrackBtn" class="btn tiny" title="Tambah layer panel di atas">+ Panel</button>
-        <button id="addAudioTrackBtn" class="btn tiny" title="Tambah track audio baru">+ Audio</button>
-      </div>
-      <div id="textTrackLabels"></div>
-      <div id="imageTrackLabels"></div>
-      <div id="audioTrackLabels"></div>
-    </div>
-    <div class="timeline-scroll" id="timelineScroll">
-      <div class="timeline-canvas" id="timelineCanvas">
-        <div class="ruler" id="timelineRuler"></div>
-        <div id="textTracksContainer"></div>
-        <div id="imageTracksContainer"></div>
-        <div id="audioTracksContainer"></div>
-        <div class="snap-guide" id="snapGuide" hidden></div>
-        <div class="tl-marquee-box" id="tlMarqueeBox" hidden></div>
-        <div class="playhead-grab" id="playheadGrab"></div>
-        <div class="playhead" id="playhead"></div>
-      </div>
-    </div>
-  </section>
-
-  <!-- Auto-Subtitle & Import SRT Modal (v4.8) -->
+  <!-- Auto-Subtitle & Import SRT Modal -->
   <div id="autoSubModal" class="modal-backdrop" hidden>
     <div class="export-box sub-modal-box">
       <div class="sub-modal-head">
-        <h3>🎤 Auto-Subtitle &amp; Import .SRT</h3>
-        <button id="autoSubCloseBtn" class="btn tiny icon-btn" title="Tutup">✕</button>
+        <h3>Auto-Subtitle &amp; Import .SRT</h3>
+        <button id="autoSubCloseBtn" class="btn tiny icon-btn ghost-icon" title="Tutup">✕</button>
       </div>
 
       <div class="sub-tabs">
-        <button class="sub-tab-btn active" data-subtab="whisper">🎤 Auto-Subtitle (VO Lokal)</button>
-        <button class="sub-tab-btn" data-subtab="srt">📥 Import .SRT</button>
+        <button class="sub-tab-btn active" data-subtab="whisper">Auto-Subtitle (VO Lokal)</button>
+        <button class="sub-tab-btn" data-subtab="srt">Import .SRT</button>
       </div>
 
       <!-- Tab 1: Whisper Lokal -->
       <div id="subTabWhisper" class="sub-tab-pane">
         <div id="whisperStatusBox" class="whisper-status">Memeriksa Whisper lokal...</div>
         <div id="whisperGuideBox" class="whisper-guide" hidden>
-          <div style="font-weight:700;color:#e2e8f0;margin-bottom:4px">Setup 1x Whisper Lokal (100% Gratis &amp; Offline):</div>
+          <div style="font-weight:700;color:#e5e8ee;margin-bottom:4px">Setup 1x Whisper Lokal (100% Gratis &amp; Offline):</div>
           <ol style="margin:0 0 8px 18px;padding:0;line-height:1.55">
             <li>Download <a href="https://github.com/ggml-org/whisper.cpp/releases" target="_blank" rel="noopener">whisper-bin-x64.zip (GitHub whisper.cpp)</a>, ekstrak <code>whisper-cli.exe</code> + file <code>.dll</code> ke folder <code>whisper/</code>.</li>
             <li>Download model <a href="https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin" target="_blank" rel="noopener">ggml-small.bin (~488 MB)</a> lalu taruh di folder <code>whisper/</code> yang sama.</li>
           </ol>
           <div style="display:flex;gap:6px;flex-wrap:wrap">
-            <button id="openWhisperFolderBtn" class="btn tiny cyan">📂 Buka Folder whisper/</button>
-            <button id="recheckWhisperBtn" class="btn tiny">↻ Cek Ulang</button>
+            <button id="openWhisperFolderBtn" class="btn tiny">Buka Folder whisper/</button>
+            <button id="recheckWhisperBtn" class="btn tiny">Cek Ulang</button>
           </div>
         </div>
 
@@ -578,8 +741,8 @@
       <!-- Tab 2: Import SRT -->
       <div id="subTabSrt" class="sub-tab-pane" hidden>
         <div class="srt-drop-row">
-          <label class="btn small cyan file-btn">
-            📂 Pilih File .SRT
+          <label class="btn small file-btn">
+            Pilih File .SRT
             <input id="srtFileInput" type="file" accept=".srt,text/plain" hidden />
           </label>
           <span id="srtFileName" class="sub-muted">Belum ada file dipilih (atau paste isi .srt di bawah)</span>
@@ -589,7 +752,7 @@
 
       <!-- Shared: Panduan Naskah / Nama Karakter -->
       <label class="sub-field-block">
-        <span>📝 Panduan Naskah / Nama Karakter <small class="sub-muted">(Opsional — biar nama kayak Keitarou, Kotoha, gyaru nggak typo)</small></span>
+        <span>Panduan Naskah / Nama Karakter <small class="sub-muted">(Opsional — biar nama kayak Keitarou, Kotoha, gyaru nggak typo)</small></span>
         <textarea id="subScriptHint" rows="2" placeholder="Paste naskah .txt atau daftar nama karakter di sini..."></textarea>
       </label>
 
@@ -643,8 +806,8 @@
       <div id="autoSubProgress" class="sub-progress" hidden></div>
 
       <div class="sub-modal-actions">
-        <button id="runAutoSubBtn" class="btn primary">🚀 Generate Subtitle (Whisper)</button>
-        <button id="importSrtApplyBtn" class="btn primary" hidden>📥 Masukkan .SRT ke Timeline</button>
+        <button id="runAutoSubBtn" class="btn primary">Generate Subtitle (Whisper)</button>
+        <button id="importSrtApplyBtn" class="btn primary" hidden>Masukkan .SRT ke Timeline</button>
       </div>
     </div>
   </div>
@@ -652,7 +815,7 @@
   <!-- Watermark Modal -->
   <div id="watermarkModal" class="modal-backdrop" hidden>
     <div class="export-box" style="width:360px">
-      <h3>🏷️ Watermark Channel</h3>
+      <h3>Watermark Channel</h3>
       <div style="display:flex;flex-direction:column;gap:10px;margin-top:10px">
         <label class="toggle-row">
           <input id="wmEnabledChk" type="checkbox" />
@@ -684,7 +847,7 @@
           <span id="wmOpacityVal" class="val-sm">48%</span>
         </div>
         <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:6px">
-          <button id="wmCloseBtn" class="btn primary small">✓ Simpan &amp; Tutup</button>
+          <button id="wmCloseBtn" class="btn primary small">Simpan &amp; Tutup</button>
         </div>
       </div>
     </div>
@@ -694,7 +857,7 @@
   <div id="cropModal" class="modal-backdrop" hidden>
     <div class="export-box crop-modal-box">
       <div class="crop-modal-head">
-        <h3>✂️ Free Crop Gambar</h3>
+        <h3>Free Crop Gambar</h3>
         <span id="cropDimInfo" class="crop-dim-info">Tarik kotak atau sudut untuk potong</span>
       </div>
       <div class="crop-canvas-wrap">
@@ -713,10 +876,10 @@
         </div>
       </div>
       <div class="crop-modal-actions">
-        <button id="cropResetBtn" class="btn small">↺ Reset Crop</button>
+        <button id="cropResetBtn" class="btn small">Reset Crop</button>
         <div style="display:flex;gap:8px">
           <button id="cropCancelBtn" class="btn small">Batal</button>
-          <button id="cropApplyBtn" class="btn primary small">✓ Terapkan Crop</button>
+          <button id="cropApplyBtn" class="btn primary small">Terapkan Crop</button>
         </div>
       </div>
     </div>
@@ -725,13 +888,13 @@
   <!-- Export Confirm Modal (Verifikasi 2x sebelum Render) -->
   <div id="exportConfirmModal" class="modal-backdrop" hidden>
     <div class="export-box export-confirm-box">
-      <h3>🎬 Yakin Mau Mulai Export?</h3>
+      <h3>Yakin Mau Mulai Export?</h3>
       <p class="export-confirm-desc">Cek dulu ringkasan proyek lu sebelum render jalan biar nggak kepencet:</p>
       <div id="exportConfirmSummary" class="export-confirm-summary"></div>
       <div id="exportConfirmWarn" class="export-confirm-warn" hidden></div>
       <div class="export-confirm-actions">
         <button id="exportConfirmCancelBtn" class="btn small">Batal</button>
-        <button id="exportConfirmStartBtn" class="btn primary small">🚀 Ya, Mulai Export</button>
+        <button id="exportConfirmStartBtn" class="btn primary small">Ya, Mulai Export</button>
       </div>
     </div>
   </div>
@@ -739,30 +902,29 @@
   <!-- Export Modal -->
   <div id="exportModal" class="modal-backdrop" hidden>
     <div class="export-box export-progress-box">
-      <h3>🎬 Merender Video MP4...</h3>
+      <h3>Merender Video MP4...</h3>
       <div id="exportStatus" class="export-status">Menyiapkan FFmpeg...</div>
       <div class="prog-wrap"><div id="exportBar" class="prog-fill"></div></div>
       <div class="export-progress-actions">
-        <button id="exportCancelBtn" class="btn small danger">⛔ Batal Export</button>
+        <button id="exportCancelBtn" class="btn small danger">Batal Export</button>
       </div>
     </div>
   </div>
 
-  
   <!-- Curve Editor Modal (Preset Curves + Custom Bezier Graph ala CapCut) -->
   <div id="curveModal" class="modal-backdrop" hidden>
     <div class="export-box curve-modal-box">
       <div class="curve-modal-head">
         <div>
-          <h3>📈 Kurva Gerak</h3>
+          <h3>Kurva Gerak</h3>
           <span id="curveTargetBadge" class="curve-target-badge">Seluruh Klip</span>
         </div>
-        <button id="curveCloseBtn" type="button" class="btn tiny icon-btn" title="Tutup">✕</button>
+        <button id="curveCloseBtn" type="button" class="btn tiny icon-btn ghost-icon" title="Tutup">✕</button>
       </div>
 
       <div class="sub-tabs curve-tabs">
-        <button type="button" class="sub-tab-btn curve-tab-btn active" data-curvetab="presets">✨ Presets</button>
-        <button type="button" class="sub-tab-btn curve-tab-btn" data-curvetab="custom">🎛️ Custom</button>
+        <button type="button" class="sub-tab-btn curve-tab-btn active" data-curvetab="presets">Presets</button>
+        <button type="button" class="sub-tab-btn curve-tab-btn" data-curvetab="custom">Custom</button>
       </div>
 
       <div id="curveTabPresets" class="curve-tab-pane">
@@ -774,28 +936,22 @@
         <div class="curve-custom-layout">
           <div class="bezier-stage-wrap">
             <svg id="bezierSvg" class="bezier-svg" viewBox="0 0 260 220" aria-label="Custom Bezier Graph Editor">
-              <rect x="0" y="0" width="260" height="220" rx="8" fill="#070d1f" />
-              <!-- Grid referensi (area plot: x 24..236, y=1.0 -> 58, y=0.0 -> 162, overshoot -> 6..214) -->
-              <line x1="24" y1="58" x2="236" y2="58" stroke="rgba(148,163,184,0.35)" stroke-dasharray="4 4" />
-              <line x1="24" y1="110" x2="236" y2="110" stroke="rgba(148,163,184,0.16)" stroke-dasharray="3 4" />
-              <line x1="24" y1="162" x2="236" y2="162" stroke="rgba(148,163,184,0.35)" stroke-dasharray="4 4" />
-              <line x1="24" y1="162" x2="24" y2="58" stroke="rgba(148,163,184,0.28)" />
-              <line x1="236" y1="162" x2="236" y2="58" stroke="rgba(148,163,184,0.28)" />
-              <text x="4" y="61" fill="#64748b" font-size="9">100</text>
-              <text x="12" y="165" fill="#64748b" font-size="9">0</text>
-              <!-- Garis diagonal Linear pembanding -->
-              <line x1="24" y1="162" x2="236" y2="58" stroke="rgba(148,163,184,0.18)" stroke-dasharray="2 3" />
-              <!-- Garis tangen handle P1 & P2 -->
-              <line id="bezierLine1" x1="24" y1="162" x2="118" y2="156" stroke="rgba(56,189,248,0.6)" stroke-width="1.5" />
-              <line id="bezierLine2" x1="236" y1="58" x2="140" y2="63" stroke="rgba(56,189,248,0.6)" stroke-width="1.5" />
-              <!-- Kurva hasil -->
-              <path id="bezierCurvePath" d="" fill="none" stroke="#38BDF8" stroke-width="3" stroke-linecap="round" />
-              <!-- Titik awal & akhir tetap -->
-              <circle cx="24" cy="162" r="4" fill="#94a3b8" />
-              <circle cx="236" cy="58" r="4" fill="#94a3b8" />
-              <!-- Handle interaktif -->
-              <circle id="bezierHandle1" class="bezier-handle" cx="118" cy="156" r="9" />
-              <circle id="bezierHandle2" class="bezier-handle" cx="140" cy="63" r="9" />
+              <rect x="0" y="0" width="260" height="220" rx="8" fill="#121418" />
+              <line x1="24" y1="58" x2="236" y2="58" stroke="rgba(143,152,168,0.3)" stroke-dasharray="4 4" />
+              <line x1="24" y1="110" x2="236" y2="110" stroke="rgba(143,152,168,0.14)" stroke-dasharray="3 4" />
+              <line x1="24" y1="162" x2="236" y2="162" stroke="rgba(143,152,168,0.3)" stroke-dasharray="4 4" />
+              <line x1="24" y1="162" x2="24" y2="58" stroke="rgba(143,152,168,0.22)" />
+              <line x1="236" y1="162" x2="236" y2="58" stroke="rgba(143,152,168,0.22)" />
+              <text x="4" y="61" fill="#8F98A8" font-size="9">100</text>
+              <text x="12" y="165" fill="#8F98A8" font-size="9">0</text>
+              <line x1="24" y1="162" x2="236" y2="58" stroke="rgba(143,152,168,0.16)" stroke-dasharray="2 3" />
+              <line id="bezierLine1" x1="24" y1="162" x2="118" y2="156" stroke="rgba(98,196,245,0.55)" stroke-width="1.5" />
+              <line id="bezierLine2" x1="236" y1="58" x2="140" y2="63" stroke="rgba(98,196,245,0.55)" stroke-width="1.5" />
+              <path id="bezierCurvePath" d="" fill="none" stroke="#62C4F5" stroke-width="2.6" stroke-linecap="round" />
+              <circle cx="24" cy="162" r="3.5" fill="#8F98A8" />
+              <circle cx="236" cy="58" r="3.5" fill="#8F98A8" />
+              <circle id="bezierHandle1" class="bezier-handle" cx="118" cy="156" r="8.5" />
+              <circle id="bezierHandle2" class="bezier-handle" cx="140" cy="63" r="8.5" />
             </svg>
           </div>
           <div class="curve-custom-side">
@@ -807,9 +963,9 @@
               </div>
               <span class="curve-preview-cap">Preview</span>
             </div>
-            <div id="bezierCoords" class="bezier-coords">P1(0.45, 0.05) · P2(0.55, 0.95)</div>
-            <button id="bezierLoadPresetBtn" type="button" class="btn tiny">↺ Muat dari Preset</button>
-            <button id="bezierResetLinearBtn" type="button" class="btn tiny">／ Reset Linear</button>
+            <div id="bezierCoords" class="bezier-coords">P1(0.45, 0.05)<br>P2(0.55, 0.95)</div>
+            <button id="bezierLoadPresetBtn" type="button" class="btn tiny">Muat dari Preset</button>
+            <button id="bezierResetLinearBtn" type="button" class="btn tiny">Reset Linear</button>
           </div>
         </div>
         <div class="curve-hint">Tarik 2 titik biru buat atur kecepatan bebas (mendukung overshoot / mantul di atas 100 atau di bawah 0).</div>
@@ -822,21 +978,81 @@
         </label>
         <div class="curve-footer-btns">
           <button id="curveCancelBtn" type="button" class="btn small">Batal</button>
-          <button id="curveApplyBtn" type="button" class="btn primary small">✓ Terapkan</button>
+          <button id="curveApplyBtn" type="button" class="btn primary small">Terapkan</button>
         </div>
       </div>
     </div>
   </div>
 
-  <script src="curves.js?v=530"></script>
-  <script src="renderer.js?v=530"></script>
-  <script src="app.js?v=530"></script>
-  <!-- Global Drag & Drop Overlay (Gambar & Audio langsung dari PC) -->
+  <!-- Startup Modal: Pilih Mode Workspace (ala Yora Paint) -->
+  <div id="workspaceModeModal" class="modal-backdrop" hidden>
+    <div class="export-box mode-modal-box">
+      <div class="mode-modal-brand">
+        <div class="brand-mark lg" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="24" height="24" fill="none">
+            <rect x="2" y="2" width="20" height="20" rx="6" fill="#22262F" stroke="rgba(98,196,245,0.5)" stroke-width="1.2"/>
+            <path d="M8.5 7.5L12 12.2L15.5 7.5" stroke="#62C4F5" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M12 12.2V16.8" stroke="#E5E8EE" stroke-width="2" stroke-linecap="round"/>
+          </svg>
+        </div>
+        <div>
+          <h3>Mau Edit Apa Hari Ini?</h3>
+          <p class="mode-modal-sub">Pilih tata letak ruang kerja yang paling pas — bisa ganti kapan aja lewat Top Bar.</p>
+        </div>
+      </div>
+
+      <div class="mode-card-grid">
+        <button id="chooseLongModeBtn" type="button" class="mode-card">
+          <div class="mode-wire mode-wire-long" aria-hidden="true">
+            <div class="mw-top">
+              <span class="mw-box mw-a"></span>
+              <span class="mw-box mw-p">16:9</span>
+              <span class="mw-box mw-i"></span>
+            </div>
+            <div class="mw-box mw-tl"></div>
+          </div>
+          <div class="mode-card-title">Video Panjang (16:9)</div>
+          <div class="mode-card-meta">1920x1080 • 60 FPS</div>
+          <div class="mode-card-desc">Review / storytelling panjang • Timeline lebar penuh</div>
+        </button>
+
+        <button id="chooseShortModeBtn" type="button" class="mode-card">
+          <div class="mode-wire mode-wire-short" aria-hidden="true">
+            <div class="mw-left-stack">
+              <div class="mw-top">
+                <span class="mw-box mw-a"></span>
+                <span class="mw-box mw-i"></span>
+              </div>
+              <div class="mw-box mw-tl"></div>
+            </div>
+            <span class="mw-box mw-p-tall">9:16</span>
+          </div>
+          <div class="mode-card-title">Video Pendek (9:16)</div>
+          <div class="mode-card-meta">1080x1920 • 60 FPS</div>
+          <div class="mode-card-desc">YouTube Shorts • Preview vertikal penuh di kanan</div>
+        </button>
+      </div>
+
+      <div id="modeContinueRow" class="mode-continue-row" hidden>
+        <button id="continueLastProjBtn" type="button" class="btn mode-continue-btn">
+          <span>Lanjutkan project terakhir</span>
+          <span id="continueLastProjMeta" class="mode-continue-meta"></span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <script src="curves.js?v=550"></script>
+  <script src="renderer.js?v=550"></script>
+  <script src="app.js?v=550"></script>
+  <!-- Global Drag & Drop Overlay -->
   <div id="dropOverlay" class="drop-overlay" hidden>
     <div class="drop-box">
-      <div class="drop-icon">📥</div>
+      <div class="drop-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="#62C4F5" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M5 20h14"/></svg>
+      </div>
       <div class="drop-title">Lepas di sini untuk langsung masuk Timeline</div>
-      <div class="drop-sub">Mendukung banyak Gambar (PNG, JPG, WEBP) &amp; Audio (MP3, WAV, M4A) sekaligus</div>
+      <div class="drop-sub">Mendukung banyak Gambar (PNG, JPG, WEBP), Video (MP4, MKV), &amp; Audio (MP3, WAV, M4A) sekaligus</div>
     </div>
   </div>
 </body>
