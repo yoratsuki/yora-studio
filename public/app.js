@@ -371,33 +371,18 @@ function syncPreviewHeader() {
   if (previewPanelMeta) previewPanelMeta.textContent = `${project.width}x${project.height}`;
 }
 
-const workspaceModeModal = document.getElementById("workspaceModeModal");
-const chooseLongModeBtn = document.getElementById("chooseLongModeBtn");
-const chooseShortModeBtn = document.getElementById("chooseShortModeBtn");
-const modeContinueRow = document.getElementById("modeContinueRow");
-const continueLastProjBtn = document.getElementById("continueLastProjBtn");
-const continueLastProjMeta = document.getElementById("continueLastProjMeta");
-const openModePickerBtn = document.getElementById("openModePickerBtn");
-
 let showSafeZone = localStorage.getItem(SAFE_ZONE_KEY) === "1";
 let workspaceLayout = (() => {
   const def = {
     mode: "long",
-    long: { leftW: 260, rightW: 296, tlH: 240 },
-    short: { inspW: 310, previewW: 400, tlH: 232 }
+    long: { leftW: 260, rightW: 296, tlH: 240 }
   };
   try {
     const raw = JSON.parse(localStorage.getItem(WORKSPACE_STORAGE_KEY) || "null");
     if (raw && typeof raw === "object") {
-      const sRaw = raw.short || {};
       return {
         mode: raw.mode === "short" ? "short" : "long",
-        long: { ...def.long, ...(raw.long || {}) },
-        short: {
-          inspW: Number(sRaw.inspW) || def.short.inspW,
-          previewW: Number(sRaw.previewW) || def.short.previewW,
-          tlH: Number(sRaw.tlH) || def.short.tlH
-        }
+        long: { ...def.long, ...(raw.long || {}) }
       };
     }
   } catch (_) {}
@@ -408,35 +393,22 @@ function saveWorkspaceLayout() {
   try { localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(workspaceLayout)); } catch (_) {}
 }
 
-function clampPanelSizes(mode) {
-  const vw = Math.max(640, window.innerWidth || 1280);
+function clampPanelSizes() {
   const vh = Math.max(480, window.innerHeight || 720);
   const maxTlH = Math.max(150, Math.round(vh * 0.65));
-  if (mode === "short") {
-    const s = workspaceLayout.short;
-    s.inspW = Math.round(Math.max(280, Math.min(360, s.inspW || 310)));
-    s.previewW = Math.round(Math.max(360, Math.min(Math.min(540, vw * 0.48), s.previewW || 400)));
-    s.tlH = Math.round(Math.max(150, Math.min(maxTlH, s.tlH || 232)));
-  } else {
-    const l = workspaceLayout.long;
-    l.leftW = Math.round(Math.max(210, Math.min(400, l.leftW || 260)));
-    l.rightW = Math.round(Math.max(250, Math.min(420, l.rightW || 296)));
-    l.tlH = Math.round(Math.max(150, Math.min(maxTlH, l.tlH || 240)));
-  }
+  const l = workspaceLayout.long;
+  l.leftW = Math.round(Math.max(210, Math.min(400, l.leftW || 260)));
+  l.rightW = Math.round(Math.max(250, Math.min(420, l.rightW || 296)));
+  l.tlH = Math.round(Math.max(150, Math.min(maxTlH, l.tlH || 240)));
 }
 
 function applyWorkspaceCssVars() {
   if (!workspaceGrid) return;
-  clampPanelSizes("long");
-  clampPanelSizes("short");
+  clampPanelSizes();
   const l = workspaceLayout.long;
-  const s = workspaceLayout.short;
   workspaceGrid.style.setProperty("--long-left-w", `${l.leftW}px`);
   workspaceGrid.style.setProperty("--long-right-w", `${l.rightW}px`);
   workspaceGrid.style.setProperty("--long-tl-h", `${l.tlH}px`);
-  workspaceGrid.style.setProperty("--short-insp-w", `${s.inspW}px`);
-  workspaceGrid.style.setProperty("--short-preview-w", `${s.previewW}px`);
-  workspaceGrid.style.setProperty("--short-tl-h", `${s.tlH}px`);
 }
 
 function syncSafeZoneBtn() {
@@ -5417,12 +5389,7 @@ window.addEventListener("keydown", e => {
     return;
   }
 
-  // Escape menutup modal pilih mode / kurva / konfirmasi export
-  if (e.key === "Escape" && workspaceModeModal && !workspaceModeModal.hidden) {
-    e.preventDefault();
-    workspaceModeModal.hidden = true;
-    return;
-  }
+  // Escape menutup modal kurva / konfirmasi export
   if (e.key === "Escape" && curveModal && !curveModal.hidden) {
     e.preventDefault();
     closeCurveModal(true);
@@ -5435,7 +5402,7 @@ window.addEventListener("keydown", e => {
   }
 
   // Spasi selalu Play/Pause KECUALI sedang mengetik di kotak teks/textarea (di angka/checkbox/slider/select langsung Play!)
-  if (e.code === "Space" && !isTypingText && !ae?.closest(".modal-backdrop") && (!workspaceModeModal || workspaceModeModal.hidden) && (!curveModal || curveModal.hidden) && (!exportConfirmModal || exportConfirmModal.hidden) && !isExporting) {
+  if (e.code === "Space" && !isTypingText && !ae?.closest(".modal-backdrop") && (!curveModal || curveModal.hidden) && (!exportConfirmModal || exportConfirmModal.hidden) && !isExporting) {
     if (ae && ae !== document.body && typeof ae.blur === "function") ae.blur();
     e.preventDefault();
     isPlaying ? pausePlayback() : startPlayback();
@@ -5526,7 +5493,7 @@ window.addEventListener("keydown", e => {
 });
 
 
-// --- Resizable Panels (Tinggi Timeline + Lebar Media/Inspector/Preview, tersimpan terpisah per mode long/short) ---
+// --- Resizable Panels (1 tata letak terpadu: Media kiri | Preview tengah | Inspektor kanan | Timeline bawah) ---
 const timelineArea = document.getElementById("timelineArea");
 const timelineResizer = document.getElementById("timelineResizer");
 
@@ -5539,11 +5506,10 @@ if (timelineResizer) {
   timelineResizer.addEventListener("mousedown", e => {
     e.preventDefault();
     timelineResizer.classList.add("dragging");
-    const mode = workspaceLayout.mode;
     const startY = e.clientY;
-    const startH = workspaceLayout[mode].tlH;
+    const startH = workspaceLayout.long.tlH;
     const onMove = mv => {
-      workspaceLayout[mode].tlH = Math.round(startH + (startY - mv.clientY));
+      workspaceLayout.long.tlH = Math.round(startH + (startY - mv.clientY));
       applyWorkspaceCssVars();
       drawPreviewOverlay();
     };
@@ -5562,25 +5528,7 @@ if (leftResizer) {
   leftResizer.addEventListener("mousedown", e => {
     e.preventDefault();
     leftResizer.classList.add("dragging");
-    const mode = workspaceLayout.mode;
     const startX = e.clientX;
-    if (mode === "short") {
-      const startW = workspaceLayout.short.inspW;
-      const onMove = mv => {
-        workspaceLayout.short.inspW = Math.round(startW - (mv.clientX - startX));
-        applyWorkspaceCssVars();
-        drawPreviewOverlay();
-      };
-      const onUp = () => {
-        leftResizer.classList.remove("dragging");
-        saveWorkspaceLayout();
-        window.removeEventListener("mousemove", onMove);
-        window.removeEventListener("mouseup", onUp);
-      };
-      window.addEventListener("mousemove", onMove);
-      window.addEventListener("mouseup", onUp);
-      return;
-    }
     const startW = workspaceLayout.long.leftW;
     const onMove = mv => {
       workspaceLayout.long.leftW = Math.round(startW + (mv.clientX - startX));
@@ -5602,12 +5550,10 @@ if (rightResizer) {
   rightResizer.addEventListener("mousedown", e => {
     e.preventDefault();
     rightResizer.classList.add("dragging");
-    const mode = workspaceLayout.mode;
-    const key = mode === "short" ? "previewW" : "rightW";
     const startX = e.clientX;
-    const startW = workspaceLayout[mode][key];
+    const startW = workspaceLayout.long.rightW;
     const onMove = mv => {
-      workspaceLayout[mode][key] = Math.round(startW - (mv.clientX - startX));
+      workspaceLayout.long.rightW = Math.round(startW - (mv.clientX - startX));
       applyWorkspaceCssVars();
       drawPreviewOverlay();
     };
@@ -5619,61 +5565,6 @@ if (rightResizer) {
     };
     window.addEventListener("mousemove", onMove);
     window.addEventListener("mouseup", onUp);
-  });
-}
-
-// --- Modal Pilih Mode Workspace (ala Yora Paint) ---
-function openWorkspaceModeModal(savedDraft = null) {
-  if (!workspaceModeModal) return;
-  const hasDraft = savedDraft ? countClipsIn(savedDraft) > 0 : countClipsIn(project) > 0;
-  if (modeContinueRow) {
-    modeContinueRow.hidden = !hasDraft;
-    if (hasDraft && continueLastProjMeta) {
-      const ref = savedDraft || project;
-      const ratioTxt = (ref.width || 1080) < (ref.height || 1920) ? "9:16" : "16:9";
-      const pCount = ref.imageClips?.length || 0;
-      const tCount = ref.textClips?.length || 0;
-      continueLastProjMeta.textContent = `${ratioTxt} • ${pCount} panel • ${tCount} teks`;
-    }
-  }
-  workspaceModeModal.hidden = false;
-}
-
-if (openModePickerBtn) {
-  openModePickerBtn.addEventListener("click", () => openWorkspaceModeModal());
-}
-if (chooseLongModeBtn) {
-  chooseLongModeBtn.addEventListener("click", () => {
-    applyWorkspaceMode("long", { syncRatio: true, save: true });
-    if (countClipsIn(project) === 0) {
-      project.fps = 60;
-      if (fpsSelect) fpsSelect.value = "60";
-    }
-    if (workspaceModeModal) workspaceModeModal.hidden = true;
-    showToast("Mode Video Panjang (16:9) aktif", false, 1300);
-  });
-}
-if (chooseShortModeBtn) {
-  chooseShortModeBtn.addEventListener("click", () => {
-    applyWorkspaceMode("short", { syncRatio: true, save: true });
-    if (countClipsIn(project) === 0) {
-      project.fps = 60;
-      if (fpsSelect) fpsSelect.value = "60";
-    }
-    if (workspaceModeModal) workspaceModeModal.hidden = true;
-    showToast("Mode Video Pendek (9:16) aktif", false, 1300);
-  });
-}
-if (continueLastProjBtn) {
-  continueLastProjBtn.addEventListener("click", () => {
-    const mode = project.width < project.height ? "short" : "long";
-    applyWorkspaceMode(mode, { syncRatio: false, save: true });
-    if (workspaceModeModal) workspaceModeModal.hidden = true;
-  });
-}
-if (workspaceModeModal) {
-  workspaceModeModal.addEventListener("click", e => {
-    if (e.target === workspaceModeModal) workspaceModeModal.hidden = true;
   });
 }
 
@@ -5772,13 +5663,9 @@ async function restoreProjectState() {
     }
     renderTimeline();
     renderPreview();
-    openWorkspaceModeModal(saved);
   } catch (_) {}
   finally {
     isRestored = true;
-    if (workspaceModeModal && workspaceModeModal.hidden && countClipsIn(project) === 0) {
-      openWorkspaceModeModal(null);
-    }
   }
 }
 
@@ -5806,7 +5693,6 @@ document.getElementById("clearProjBtn").addEventListener("click", async () => {
   syncInspector();
   renderTimeline();
   renderPreview();
-  openWorkspaceModeModal(null);
 });
 
 // Auto-save hemat berbasis perubahan (dirty flag + debounce 1,8 detik, 0% CPU saat diam)
