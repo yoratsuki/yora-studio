@@ -1,10 +1,10 @@
 <div align="center">
 
-# Yora Studio (v5.5.2)
+# Yora Studio (v5.5.3)
 
 **Editor video lokal ringan (zero-dependency Node.js + WebCodecs GPU + FFmpeg) khusus untuk workflow konten manga Shorts (9:16) dan Long-form (16:9).**
 
-![Version](https://img.shields.io/badge/version-v5.5.2-62C4F5?style=for-the-badge)
+![Version](https://img.shields.io/badge/version-v5.5.3-62C4F5?style=for-the-badge)
 ![Engine](https://img.shields.io/badge/Render-WebCodecs_GPU_+_FFmpeg-0B132B?style=for-the-badge)
 ![Runtime](https://img.shields.io/badge/Node.js-18+-10b981?style=for-the-badge&logo=node.js&logoColor=white)
 ![License](https://img.shields.io/badge/license-MIT-f59e0b?style=for-the-badge)
