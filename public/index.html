@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Yora Studio</title>
   <link rel="icon" type="image/x-icon" href="favicon.ico" />
-  <link rel="stylesheet" href="style.css?v=553" />
+  <link rel="stylesheet" href="style.css?v=555" />
 </head>
 <body data-workspace="long">
   <header class="topbar">
@@ -18,18 +18,18 @@
         </svg>
       </div>
       <div class="brand-stack">
-        <span class="logo">Yora Studio <small class="ver-pill">v5.5.3</small></span>
+        <span class="logo">Yora Studio <small class="ver-pill">v5.5.5</small></span>
         <span id="projectNameLabel" class="proj-name-label" title="Klik untuk ganti nama tampilan proyek">Proyek Aktif</span>
       </div>
     </div>
 
     <div class="tb-zone tb-center">
       <div class="ratio-switch" role="tablist" aria-label="Pilih Mode Workspace">
-        <button id="ratio169" class="ratio-btn" type="button" title="Mode Video Panjang (1920x1080)">
+        <button id="ratio169" class="ratio-btn active" type="button" role="tab" aria-selected="true" title="Mode Video Panjang (1920x1080)">
           <svg class="ui-ico" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="2"/></svg>
           <span>Video Panjang 16:9</span>
         </button>
-        <button id="ratio916" class="ratio-btn active" type="button" title="Mode Video Pendek / Shorts (1080x1920)">
+        <button id="ratio916" class="ratio-btn" type="button" role="tab" aria-selected="false" title="Mode Video Pendek / Shorts (1080x1920)">
           <svg class="ui-ico" viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="2"/></svg>
           <span>Video Pendek 9:16</span>
         </button>
@@ -138,7 +138,7 @@
         <label class="btn tiny asset-act-btn file-btn" title="Import VO/BGM atau pilih Video untuk ekstrak audionya">
           <svg class="ui-ico" viewBox="0 0 24 24"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
           <span>Audio</span>
-          <input id="audioUploadInput" type="file" accept="audio/*,video/mp4,video/webm,video/quicktime,video/x-matroska,.mp4,.webm,.mov,.mkv,.m4v,.avi" multiple hidden />
+          <input id="audioUploadInput" type="file" accept="audio/*,video/mp4,video/webm,video/quicktime,video/x-matroska,video/x-msvideo,.mp4,.webm,.mov,.mkv,.m4v,.avi" multiple hidden />
         </label>
         <label class="btn tiny asset-act-btn file-btn" title="Import gambar tambahan">
           <svg class="ui-ico" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 15l-5-5L5 20"/></svg>
@@ -148,7 +148,7 @@
         <label class="btn tiny asset-act-btn file-btn" title="Import file video jadi (Outro / Intro / Klip MP4)">
           <svg class="ui-ico" viewBox="0 0 24 24"><rect x="3" y="5" width="14" height="14" rx="2"/><path d="M17 9l4-2v10l-4-2V9z"/></svg>
           <span>Vid</span>
-          <input id="videoUploadInput" type="file" accept="video/mp4,video/webm,video/quicktime,video/x-matroska,.mp4,.webm,.mov,.mkv,.m4v,.avi" hidden />
+          <input id="videoUploadInput" type="file" accept="video/mp4,video/webm,video/quicktime,video/x-matroska,video/x-msvideo,.mp4,.webm,.mov,.mkv,.m4v,.avi" hidden />
         </label>
         <div class="more-menu-wrap">
           <button id="moreMenuBtn" class="btn tiny icon-btn asset-act-btn" title="Menu Proyek, Watermark &amp; Font" aria-label="Menu Lainnya">
@@ -178,7 +178,7 @@
 
     <div id="leftResizer" class="panel-resizer panel-resizer-v" title="Tarik untuk atur lebar panel"></div>
 
-    <!-- Live Preview Canvas (tengah di Long, kolom kanan penuh di Short) -->
+    <!-- Live Preview Canvas (tengah atas di tata letak terpadu 16:9 & 9:16) -->
     <section class="preview-stage" id="previewStage">
       <div class="panel-head">
         <span id="previewPanelTitle" class="panel-title">Preview 16:9</span>
@@ -193,7 +193,7 @@
 
       <div id="toast" class="toast" hidden></div>
       <div class="canvas-holder" id="canvasHolder">
-        <canvas id="previewCanvas" width="1080" height="1920"></canvas>
+        <canvas id="previewCanvas" width="1920" height="1080"></canvas>
         <canvas id="previewOverlay" class="preview-overlay"></canvas>
       </div>
 
@@ -294,19 +294,19 @@
             <div class="control-row">
               <span>Scale</span>
               <input id="scaleSlider" type="range" min="20" max="300" value="100" />
-              <input id="scaleNum" type="number" class="num-sm" value="100" />%
+              <input id="scaleNum" type="number" class="num-sm" min="20" max="300" step="1" value="100" />%
             </div>
 
             <div id="scaleYRow" class="control-row" hidden>
               <span>Scale Y</span>
               <input id="scaleYSlider" type="range" min="20" max="300" value="100" />
-              <input id="scaleYNum" type="number" class="num-sm" value="100" />%
+              <input id="scaleYNum" type="number" class="num-sm" min="20" max="300" step="1" value="100" />%
             </div>
 
             <div class="control-row">
               <span>Rotate</span>
               <input id="rotateSlider" type="range" min="-180" max="180" step="0.5" value="0" />
-              <input id="rotateNum" type="number" class="num-sm" step="0.5" value="0" />°
+              <input id="rotateNum" type="number" class="num-sm" min="-180" max="180" step="0.5" value="0" />°
             </div>
 
             <div class="row-2">
@@ -649,7 +649,7 @@
       </div>
     </aside>
 
-    <!-- Timeline Bawah (direct child of #workspaceGrid agar adaptif Long & Short) -->
+    <!-- Timeline Bawah (lebar penuh) -->
     <div id="timelineResizer" class="timeline-resizer panel-resizer panel-resizer-h" title="Tarik ke atas/bawah untuk atur tinggi Timeline"></div>
     <section class="timeline-area" id="timelineArea">
       <div class="panel-head timeline-head">
@@ -694,7 +694,7 @@
     <div class="export-box sub-modal-box">
       <div class="sub-modal-head">
         <h3>Auto-Subtitle &amp; Import .SRT</h3>
-        <button id="autoSubCloseBtn" class="btn tiny icon-btn ghost-icon" title="Tutup">✕</button>
+        <button id="autoSubCloseBtn" class="btn tiny icon-btn ghost-icon" type="button" title="Tutup" aria-label="Tutup Auto-Subtitle">✕</button>
       </div>
 
       <div class="sub-tabs">
@@ -916,7 +916,7 @@
           <h3>Kurva Gerak</h3>
           <span id="curveTargetBadge" class="curve-target-badge">Seluruh Klip</span>
         </div>
-        <button id="curveCloseBtn" type="button" class="btn tiny icon-btn ghost-icon" title="Tutup">✕</button>
+        <button id="curveCloseBtn" type="button" class="btn tiny icon-btn ghost-icon" title="Tutup" aria-label="Tutup Kurva Gerak">✕</button>
       </div>
 
       <div class="sub-tabs curve-tabs">
@@ -981,9 +981,9 @@
     </div>
   </div>
 
-  <script src="curves.js?v=553"></script>
-  <script src="renderer.js?v=553"></script>
-  <script src="app.js?v=553"></script>
+  <script src="curves.js?v=555"></script>
+  <script src="renderer.js?v=555"></script>
+  <script src="app.js?v=555"></script>
   <!-- Global Drag & Drop Overlay -->
   <div id="dropOverlay" class="drop-overlay" hidden>
     <div class="drop-box">

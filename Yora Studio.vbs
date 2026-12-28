@@ -6,10 +6,27 @@ appDir = fso.GetParentFolderName(WScript.ScriptFullName)
 profileDir = appDir & "\chrome-profile"
 url = "http://localhost:3457"
 
-' Langsung nyalakan node server.js di background (0 CMD, tanpa tunggu timeout HTTP)
+' Langsung nyalakan node server.js di background (0 CMD), lalu tunggu /api/ping siap (maks ~15 dtk)
 shell.CurrentDirectory = appDir
 shell.Run "node server.js", 0, False
-WScript.Sleep 300
+
+Dim http, i
+For i = 1 To 60
+  On Error Resume Next
+  Set http = CreateObject("MSXML2.ServerXMLHTTP.6.0")
+  http.setTimeouts 500, 500, 500, 500
+  http.Open "GET", url & "/api/ping", False
+  http.Send
+  If Err.Number = 0 And http.Status = 200 Then
+    Set http = Nothing
+    On Error GoTo 0
+    Exit For
+  End If
+  Err.Clear
+  Set http = Nothing
+  On Error GoTo 0
+  WScript.Sleep 250
+Next
 
 chromePaths = Array( _
   shell.ExpandEnvironmentStrings("%ProgramFiles%") & "\Google\Chrome\Application\chrome.exe", _

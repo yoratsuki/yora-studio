@@ -260,9 +260,9 @@ window.YoraRenderer = (() => {
   // Cache offscreen khusus sensor Blur agar tidak hitung ctx.filter blur() live tiap frame (v4.9.3)
   const censorBlurCache = new Map();
   const CENSOR_BLUR_CACHE_MAX = 24;
-  function getCensorBlurredCanvas(img, clipUrl, srcRect, blurPx) {
+  function getCensorBlurredCanvas(img, clipUrl, srcRect, blurPx, isVideo = false) {
     const key = `${clipUrl}|r=${srcRect.key}|b=${blurPx}`;
-    if (censorBlurCache.has(key)) {
+    if (!isVideo && censorBlurCache.has(key)) {
       const hit = censorBlurCache.get(key);
       censorBlurCache.delete(key);
       censorBlurCache.set(key, hit);
@@ -278,16 +278,18 @@ window.YoraRenderer = (() => {
     const g = c.getContext("2d");
     g.filter = `blur(${(blurPx * scale).toFixed(1)}px)`;
     g.drawImage(img, srcRect.sx, srcRect.sy, srcRect.sw, srcRect.sh, pad, pad, w, h);
-    if (censorBlurCache.size >= CENSOR_BLUR_CACHE_MAX) {
-      const oldest = censorBlurCache.keys().next().value;
-      censorBlurCache.delete(oldest);
-    }
     const entry = { canvas: c, pad, w, h };
-    censorBlurCache.set(key, entry);
+    if (!isVideo) {
+      if (censorBlurCache.size >= CENSOR_BLUR_CACHE_MAX) {
+        const oldest = censorBlurCache.keys().next().value;
+        censorBlurCache.delete(oldest);
+      }
+      censorBlurCache.set(key, entry);
+    }
     return entry;
   }
 
-  function drawClipCensors(ctx, img, clipUrl, srcRect, drawW, drawH, censors) {
+  function drawClipCensors(ctx, img, clipUrl, srcRect, drawW, drawH, censors, isVideo = false) {
     if (!censors || censors.length === 0) return;
     for (const cs of censors) {
       const cx = (cs.rx || 0) * drawW;
@@ -298,7 +300,7 @@ window.YoraRenderer = (() => {
 
       if (cs.type === "blur") {
         const blurPx = Math.round(14 + op * 14);
-        const cached = getCensorBlurredCanvas(img, clipUrl, srcRect, blurPx);
+        const cached = getCensorBlurredCanvas(img, clipUrl, srcRect, blurPx, isVideo);
         ctx.save();
         ctx.filter = "none";
         ctx.beginPath();
@@ -367,7 +369,8 @@ window.YoraRenderer = (() => {
   // 256-entry LUT untuk Ink Clear (cat ulang tinta hitam pekat + jaga screentone halus) & Yora Navy (#0B132B dingin lembut)
   const lutCache = new Map();
   function getMangaFilterLuts(mode, strength) {
-    const s = Math.max(0.2, Math.min(1.6, Number(strength) || 1.0));
+    const raw = Number(strength);
+    const s = Math.max(0.2, Math.min(1.6, Number.isFinite(raw) ? raw : 1.0));
     const key = `${mode}_${s.toFixed(2)}`;
     if (lutCache.has(key)) return lutCache.get(key);
 
@@ -426,6 +429,7 @@ window.YoraRenderer = (() => {
     const imgData = g.getImageData(0, 0, cw, ch);
     const d = imgData.data;
     for (let i = 0; i < d.length; i += 4) {
+      if (d[i + 3] === 0) continue;
       d[i]     = rLut[d[i]];
       d[i + 1] = gLut[d[i + 1]];
       d[i + 2] = bLut[d[i + 2]];
@@ -558,7 +562,8 @@ window.YoraRenderer = (() => {
 
       // Animasi Cover / Judul Manga (Pop-Up masuk saja, tanpa animasi keluar)
       if (clip.coverPopAnim) {
-        const reqPop = Math.max(0.05, Number(clip.coverPopDur ?? 0.35));
+        const rawPop = Number(clip.coverPopDur ?? 0.35);
+        const reqPop = Math.max(0.05, Number.isFinite(rawPop) ? rawPop : 0.35);
         const popIn = Math.min(reqPop, clip.duration * 0.85);
         if (popIn > 0.02 && localT < popIn) {
           const p = localT / popIn;
@@ -635,7 +640,7 @@ window.YoraRenderer = (() => {
         ctx.drawImage(img, srcRect.sx, srcRect.sy, srcRect.sw, srcRect.sh, -drawW / 2, -drawH / 2, drawW, drawH);
         if (clip.mediaType === "video" && totalBlur > 0.05) ctx.filter = "none";
       }
-      drawClipCensors(ctx, img, clip.url, srcRect, drawW, drawH, clip.censors);
+      drawClipCensors(ctx, img, clip.url, srcRect, drawW, drawH, clip.censors, clip.mediaType === "video");
       ctx.restore();
 
       // Stroke bingkai hitam tipis & tajam yang elegan di pinggir panel
@@ -673,7 +678,8 @@ window.YoraRenderer = (() => {
       let visibleCharLimit = Infinity;
       if (tc.type1Anim) {
         const rawLen = String(tc.text || "").length;
-        const t1Dur = Math.max(0.05, Math.min(Number(tc.type1Dur ?? 0.35), tc.duration * 0.85));
+        const rawT1 = Number(tc.type1Dur ?? 0.35);
+        const t1Dur = Math.max(0.05, Math.min(Number.isFinite(rawT1) ? rawT1 : 0.35, tc.duration * 0.85));
         if (rawLen > 0 && localT < t1Dur) {
           const p = Math.max(0, Math.min(1, localT / t1Dur));
           visibleCharLimit = Math.max(1, Math.ceil(p * rawLen));
@@ -738,7 +744,8 @@ window.YoraRenderer = (() => {
       const padX = Math.round(W * 0.05);
       const padY = Math.round(H * 0.11);
       ctx.font = `700 ${wmSize}px "${wmFont}", "manga_temple", "MANGA TEMPLE", Impact, sans-serif`;
-      ctx.globalAlpha = Math.max(0.05, Math.min(1, (wm.opacity ?? 48) / 100));
+      const rawOp = Number(wm.opacity ?? 48);
+      ctx.globalAlpha = Math.max(0.05, Math.min(1, (Number.isFinite(rawOp) ? rawOp : 48) / 100));
       ctx.textBaseline = "middle";
       ctx.lineJoin = "round";
       ctx.shadowColor = "transparent";

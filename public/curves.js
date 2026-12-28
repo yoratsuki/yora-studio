@@ -40,23 +40,29 @@ window.YoraCurves = (() => {
     "Rebound Out": [0.175, 0.885, 0.32, 1.275]
   };
 
+  function numOr(val, fallback) {
+    const n = Number(val);
+    return Number.isFinite(n) ? n : fallback;
+  }
+
   function clampBezier(arr) {
     if (!Array.isArray(arr) || arr.length !== 4) return [0.42, 0, 0.58, 1];
-    const x1 = Math.max(0, Math.min(1, Number(arr[0]) || 0));
-    const y1 = Math.max(-0.5, Math.min(1.5, Number(arr[1]) || 0));
-    const x2 = Math.max(0, Math.min(1, Number(arr[2]) || 1));
-    const y2 = Math.max(-0.5, Math.min(1.5, Number(arr[3]) || 1));
+    const x1 = Math.max(0, Math.min(1, numOr(arr[0], 0)));
+    const y1 = Math.max(-0.5, Math.min(1.5, numOr(arr[1], 0)));
+    const x2 = Math.max(0, Math.min(1, numOr(arr[2], 1)));
+    const y2 = Math.max(-0.5, Math.min(1.5, numOr(arr[3], 1)));
     return [x1, y1, x2, y2];
   }
 
   function evalCubicBezier(x1, y1, x2, y2, t) {
-    const clampedT = Math.max(0, Math.min(1, t));
+    const tNum = Number(t);
+    const clampedT = Number.isFinite(tNum) ? Math.max(0, Math.min(1, tNum)) : 0;
     if (clampedT <= 0) return 0;
     if (clampedT >= 1) return 1;
-    const cx1 = Math.max(0, Math.min(1, Number(x1) || 0));
-    const cy1 = Math.max(-0.5, Math.min(1.5, Number(y1) || 0));
-    const cx2 = Math.max(0, Math.min(1, Number(x2) || 1));
-    const cy2 = Math.max(-0.5, Math.min(1.5, Number(y2) || 1));
+    const cx1 = Math.max(0, Math.min(1, numOr(x1, 0)));
+    const cy1 = Math.max(-0.5, Math.min(1.5, numOr(y1, 0)));
+    const cx2 = Math.max(0, Math.min(1, numOr(x2, 1)));
+    const cy2 = Math.max(-0.5, Math.min(1.5, numOr(y2, 1)));
     if (Math.abs(cx1 - cy1) < 1e-6 && Math.abs(cx2 - cy2) < 1e-6) return clampedT;
 
     const sampleX = (u) => ((3 * cx1 - 3 * cx2 + 1) * u + (3 * cx2 - 6 * cx1)) * u * u + 3 * cx1 * u;
@@ -89,7 +95,8 @@ window.YoraCurves = (() => {
   }
 
   function ease(name, t, customBezier = null) {
-    const clamped = Math.max(0, Math.min(1, t));
+    const tNum = Number(t);
+    const clamped = Number.isFinite(tNum) ? Math.max(0, Math.min(1, tNum)) : 0;
     if (name === "Custom" && Array.isArray(customBezier) && customBezier.length === 4) {
       return evalCubicBezier(customBezier[0], customBezier[1], customBezier[2], customBezier[3], clamped);
     }

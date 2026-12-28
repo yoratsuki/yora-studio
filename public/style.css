@@ -1,4 +1,4 @@
-/* Yora Studio v4.9.14 — Clean Consolidated Stylesheet */
+/* Yora Studio v5.5.5 — Clean Consolidated Stylesheet */
 
 [hidden] {
   display: none !important;
@@ -1077,34 +1077,6 @@ input[type="color"] {
   background: #3b4358;
 }
 
-.brand {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-shrink: 0;
-}
-
-.top-actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: nowrap;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.top-actions::-webkit-scrollbar {
-  display: none;
-}
-
-.top-actions .btn {
-  padding: 5px 9px;
-  font-size: 12px;
-  white-space: nowrap;
-  border-radius: 6px;
-  transition: background 0.12s ease, border-color 0.12s ease;
-}
-
 .autosave-badge {
   font-size: 11px;
   color: #34d399;
@@ -1120,8 +1092,8 @@ input[type="color"] {
   color: var(--text, #f1f5f9);
   border: 1px solid var(--border);
   border-radius: 6px;
-  padding: 5px 8px !important;
-  font-size: 12px !important;
+  padding: 0 7px;
+  font-size: 11.5px;
   font-weight: 600;
   cursor: pointer;
   outline: none;
@@ -1253,20 +1225,6 @@ input[type="color"] {
   background: rgba(239, 68, 68, 0.16);
 }
 
-@media (max-width: 1180px) {
-  .topbar { padding: 6px 10px; gap: 6px; }
-  .top-actions .btn { padding: 5px 7px; font-size: 11.5px; }
-  .autosave-badge { display: none; }
-  .transport-bar { padding: 5px 8px; gap: 5px; flex-wrap: wrap; }
-}
-
-@media (max-width: 960px) {
-  .left-panel { width: 190px; }
-  .right-panel { width: 235px; }
-  .media-grid { grid-template-columns: 1fr; }
-}
-
-
 .left-panel, .right-panel, .tab-content, .inspector-body, .media-grid, .audio-list {
   min-height: 0;
 }
@@ -1393,19 +1351,6 @@ input[type="color"] {
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.6);
 }
 
-@media (max-width: 1180px) {
-  .left-panel { width: 215px; }
-  .right-panel { width: 245px; }
-  .media-card img { height: 98px; }
-}
-
-@media (max-width: 960px) {
-  .left-panel { width: 195px; }
-  .right-panel { width: 235px; }
-  .media-grid { grid-template-columns: 1fr; }
-  .media-card img { height: 126px; }
-}
-
 :root {
   --bg: #121418;
   --surface: #1A1D24;
@@ -1415,10 +1360,8 @@ input[type="color"] {
   --border-strong: rgba(255, 255, 255, 0.10);
   --text: #E5E8EE;
   --muted: #8F98A8;
-  --accent: #62C4F5;
   --cyan: #62C4F5;
   --green: #34d399;
-  --purple: #8b5cf6;
   --danger: #ef4444;
   --radius-panel: 12px;
   --radius-ctrl: 7px;
@@ -1858,13 +1801,6 @@ input[type="color"] {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  flex-shrink: 0;
-}
-
-.tb-sep {
-  width: 1px;
-  height: 18px;
-  background: var(--border);
   flex-shrink: 0;
 }
 
@@ -2803,11 +2739,6 @@ input[type="number"],
   border-radius: 999px;
 }
 
-.top-sep-dot {
-  color: rgba(143, 152, 168, 0.45);
-  font-size: 11px;
-}
-
 .proj-name-label {
   font-size: 12px;
   color: var(--muted);
@@ -3255,17 +3186,6 @@ body[data-workspace="long"] #safeZoneBtn {
   background: #7cd1fa !important;
 }
 
-@media (max-width: 1120px) {
-  .proj-name-label,
-  .top-sep-dot,
-  .autosave-badge {
-    display: none;
-  }
-  .topbar {
-    grid-template-columns: auto 1fr auto;
-  }
-}
-
 /* ============================================================================
    v5.4.1 — Monochrome SVG Polish, Calm Active Pills, Borderless Inspector,
             Refined 9:16 Proportions & Soft Matte Timeline
@@ -3497,16 +3417,6 @@ body[data-workspace="long"] #safeZoneBtn {
   align-items: center;
   gap: 6px;
   flex-shrink: 0;
-}
-
-/* Unified 3-column top + full-width bottom Timeline (dipakai untuk 16:9 & 9:16) */
-#workspaceGrid.main-area {
-  grid-template-columns: var(--long-left-w, 260px) 6px minmax(400px, 1fr) 6px var(--long-right-w, 296px);
-  grid-template-rows: minmax(220px, 1fr) 6px var(--long-tl-h, 240px);
-  grid-template-areas:
-    "assets  resL  preview  resR  inspector"
-    "resT    resT  resT     resT  resT"
-    "tl      tl    tl       tl    tl";
 }
 
 /* Assets Panel: collapsible settings drawer + underline tabs + 1-row bottom action bar */
@@ -4371,9 +4281,13 @@ body[data-workspace="long"] #safeZoneBtn {
 .tl-clip:hover {
   background: #282E3B !important;
 }
-.tl-clip.selected {
+.tl-clip.selected,
+.tl-clip.img-clip.img-overlay.selected,
+.tl-clip.txt-clip.txt-overlay.selected,
+.tl-clip.aud-clip.aud-bgm.selected {
   background: #272E3D !important;
   border-color: #62C4F5 !important;
+  border-left-color: #62C4F5 !important;
   box-shadow: 0 0 0 1px rgba(98, 196, 245, 0.28) !important;
   z-index: 16;
 }
@@ -4454,5 +4368,40 @@ body[data-workspace="long"] #safeZoneBtn {
 .num-step-btn:hover {
   background: #272C38;
   color: #E5E8EE;
+}
+
+/* Responsive Overrides (diletakkan paling bawah agar menang cascade) */
+@media (max-width: 1180px) {
+  .topbar {
+    padding: 0 8px;
+    gap: 6px;
+  }
+  .autosave-badge {
+    display: none;
+  }
+  .transport-bar {
+    padding: 6px 8px;
+    gap: 5px;
+    flex-wrap: wrap !important;
+  }
+  .media-card img {
+    height: 98px;
+  }
+}
+@media (max-width: 1120px) {
+  .proj-name-label {
+    display: none;
+  }
+  .topbar {
+    grid-template-columns: auto 1fr auto;
+  }
+}
+@media (max-width: 960px) {
+  .media-grid {
+    grid-template-columns: 1fr;
+  }
+  .media-card img {
+    height: 126px;
+  }
 }
 

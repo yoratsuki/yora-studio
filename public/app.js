@@ -1,4 +1,13 @@
-// Yora Video Studio v1.0 — Timeline, Live Preview, Web Audio Sync & FFmpeg Export
+// Yora Studio v5.5.5 — Timeline, Live Preview, Web Audio Sync & FFmpeg Export
+function escapeHtml(str) {
+  return String(str ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 const previewCanvas = document.getElementById("previewCanvas");
 const ctx = previewCanvas.getContext("2d", { alpha: false });
 const previewOverlay = document.getElementById("previewOverlay");
@@ -6,8 +15,8 @@ const ovCtx = previewOverlay.getContext("2d");
 const previewZoomSelect = document.getElementById("previewZoomSelect");
 
 const project = {
-  width: 1080,
-  height: 1920,
+  width: 1920,
+  height: 1080,
   fps: 30,
   imageClips: [],
   textClips: [],
@@ -122,7 +131,8 @@ function captureSnapshot() {
     audioClips: project.audioClips,
     imageTrackCount: project.imageTrackCount,
     textTrackCount: project.textTrackCount,
-    audioTrackCount: project.audioTrackCount
+    audioTrackCount: project.audioTrackCount,
+    mutedTracks: project.mutedTracks || { image: {}, audio: {} }
   });
 }
 
@@ -143,8 +153,20 @@ function applySnapshot(snapStr) {
   project.imageTrackCount = data.imageTrackCount || 1;
   project.textTrackCount = data.textTrackCount || 1;
   project.audioTrackCount = data.audioTrackCount || 2;
-  // Pastikan gambar yang di-restore sudah di-preload
-  for (const c of project.imageClips) { if (c.mediaType === "video") preloadVideo(c.url); else preloadImage(c.url, c.name); }
+  project.mutedTracks = {
+    image: (data.mutedTracks?.image && typeof data.mutedTracks.image === "object") ? { ...data.mutedTracks.image } : {},
+    audio: (data.mutedTracks?.audio && typeof data.mutedTracks.audio === "object") ? { ...data.mutedTracks.audio } : {}
+  };
+  for (const c of project.imageClips) {
+    if (c.mediaType === "video") preloadVideo(c.url, getVideoCacheKey(c));
+    else preloadImage(c.url, c.name);
+  }
+  const imgIds = new Set(project.imageClips.map(c => c.id));
+  const txtIds = new Set(project.textClips.map(c => c.id));
+  const audIds = new Set(project.audioClips.map(c => c.id));
+  for (const id of Array.from(selectedImageIds)) if (!imgIds.has(id)) selectedImageIds.delete(id);
+  for (const id of Array.from(selectedTextIds)) if (!txtIds.has(id)) selectedTextIds.delete(id);
+  for (const id of Array.from(selectedAudioIds)) if (!audIds.has(id)) selectedAudioIds.delete(id);
   if (selected && !getSelectedClip()) selected = null;
   syncInspector();
   renderTimeline();
@@ -347,7 +369,7 @@ function toggleTrackMute(kind, trackIndex) {
   } else if (kind === "image") {
     for (const c of project.imageClips) {
       if (c.mediaType === "video" && (c.trackIndex ?? 0) === trackIndex) {
-        const vid = imageCache.get(c.url) || (typeof getVideoCacheKey === "function" ? imageCache.get(getVideoCacheKey(c)) : null);
+        const vid = imageCache.get(getVideoCacheKey(c)) || imageCache.get(c.url);
         if (vid && vid.tagName === "VIDEO") vid.muted = Boolean(c.muted || !c.hasAudio || next);
       }
     }
@@ -439,39 +461,17 @@ if (projectNameLabel) {
   });
 }
 
-function applyWorkspaceMode(mode, { syncRatio = true, save = true } = {}) {
-  const m = mode === "short" ? "short" : "long";
-  workspaceLayout.mode = m;
-  document.body.dataset.workspace = m;
-  applyWorkspaceCssVars();
-  if (save) saveWorkspaceLayout();
-  if (syncRatio) {
-    const wantW = m === "short" ? 1080 : 1920;
-    const wantH = m === "short" ? 1920 : 1080;
-    if (project.width !== wantW || project.height !== wantH) {
-      setRatio(wantW, wantH, true);
-      return;
-    }
-  }
-  ratio916.classList.toggle("active", project.width < project.height);
-  ratio169.classList.toggle("active", project.width > project.height);
-  syncPreviewHeader();
-  requestAnimationFrame(() => {
-    renderTimeline();
-    renderPreview();
-    drawPreviewOverlay();
-  });
-  setTimeout(drawPreviewOverlay, 80);
-}
-
 function setRatio(w, h, fromMode = false) {
   project.width = w;
   project.height = h;
   applyPreviewCanvasSize();
-  ratio916.classList.toggle("active", w < h);
-  ratio169.classList.toggle("active", w > h);
+  const isShort = w < h;
+  ratio916.classList.toggle("active", isShort);
+  ratio169.classList.toggle("active", !isShort);
+  ratio916.setAttribute("aria-selected", String(isShort));
+  ratio169.setAttribute("aria-selected", String(!isShort));
   syncPreviewHeader();
-  const targetMode = w < h ? "short" : "long";
+  const targetMode = isShort ? "short" : "long";
   if (!fromMode && document.body.dataset.workspace !== targetMode) {
     workspaceLayout.mode = targetMode;
     document.body.dataset.workspace = targetMode;
@@ -507,7 +507,7 @@ async function loadCustomFonts(fonts) {
 
   for (const f of customFonts) {
     try {
-      const face = new FontFace(f.name, `url(${f.url})`);
+      const face = new FontFace(f.name, `url("${String(f.url).replace(/"/g, "%22")}")`);
       await face.load();
       document.fonts.add(face);
     } catch (_) {}
@@ -944,8 +944,10 @@ function renderFolderGrid(items) {
     const card = document.createElement("div");
     card.className = "media-card";
     card.dataset.assetKey = key;
+    const safeName = escapeHtml(item.name);
+    const safeUrl = escapeHtml(item.url);
     card.title = `Klik untuk tambah ${item.name} ke Timeline`;
-    card.innerHTML = `<img src="${item.url}" loading="lazy" /><span>${item.name}</span><button class="media-hd-btn${isHd ? " is-hd" : ""}" type="button" title="${isHd ? "Sudah HD (Waifu2x/Real-CUGAN)" : "Haluskan & HD-kan panel ini"}">${isHd ? `${UI_ICONS.sparkle}<span>HD</span>` : UI_ICONS.sparkle}</button><button class="media-del-btn" type="button" title="Hapus gambar ini dari folder">${UI_ICONS.close}</button>`;
+    card.innerHTML = `<img src="${safeUrl}" loading="lazy" /><span>${safeName}</span><button class="media-hd-btn${isHd ? " is-hd" : ""}" type="button" title="${isHd ? "Sudah HD (Waifu2x/Real-CUGAN)" : "Haluskan & HD-kan panel ini"}">${isHd ? `${UI_ICONS.sparkle}<span>HD</span>` : UI_ICONS.sparkle}</button><button class="media-del-btn" type="button" title="Hapus gambar ini dari folder">${UI_ICONS.close}</button>`;
     const hdBtn = card.querySelector(".media-hd-btn");
     hdBtn.addEventListener("click", async e => {
       e.stopPropagation();
@@ -1022,7 +1024,8 @@ function renderAudioList(items) {
     const div = document.createElement("div");
     div.className = "audio-item";
     const cleanName = item.name.replace(/^\d+_/, "");
-    div.innerHTML = `<span title="${cleanName}">${UI_ICONS.audio}<span>${cleanName}</span></span><span class="audio-item-actions"><button type="button" class="sidebar-del-btn" title="Hapus file dari media/">${UI_ICONS.trash}</button><span class="btn tiny">+</span></span>`;
+    const safeClean = escapeHtml(cleanName);
+    div.innerHTML = `<span title="${safeClean}">${UI_ICONS.audio}<span>${safeClean}</span></span><span class="audio-item-actions"><button type="button" class="sidebar-del-btn" title="Hapus file dari media/">${UI_ICONS.trash}</button><span class="btn tiny">+</span></span>`;
     div.querySelector(".sidebar-del-btn").addEventListener("click", ev => {
       ev.stopPropagation();
       deleteSidebarMediaFile(item.name, cleanName);
@@ -1043,7 +1046,8 @@ function renderVideoList(items) {
     const div = document.createElement("div");
     div.className = "audio-item";
     const cleanName = item.name.replace(/^\d+_/, "");
-    div.innerHTML = `<span title="${cleanName}">${UI_ICONS.video}<span>${cleanName}</span></span><span class="audio-item-actions"><button type="button" class="sidebar-del-btn" title="Hapus file dari media/">${UI_ICONS.trash}</button><span class="btn tiny">+</span></span>`;
+    const safeClean = escapeHtml(cleanName);
+    div.innerHTML = `<span title="${safeClean}">${UI_ICONS.video}<span>${safeClean}</span></span><span class="audio-item-actions"><button type="button" class="sidebar-del-btn" title="Hapus file dari media/">${UI_ICONS.trash}</button><span class="btn tiny">+</span></span>`;
     div.querySelector(".sidebar-del-btn").addEventListener("click", ev => {
       ev.stopPropagation();
       deleteSidebarMediaFile(item.name, cleanName);
@@ -1317,7 +1321,6 @@ function addVideoClip(item) {
     targetTrack = project.imageTrackCount;
     project.imageTrackCount += 1;
   }
-  preloadVideo(item.url, targetTrack);
   const clip = {
     id: uid(),
     mediaType: "video",
@@ -1358,6 +1361,7 @@ function addVideoClip(item) {
   };
   pushUndo();
   project.imageClips.push(clip);
+  preloadVideo(clip.url, getVideoCacheKey(clip));
   selectClip("image", clip.id);
   renderTimeline();
   renderPreview();
@@ -2008,9 +2012,11 @@ document.getElementById("rotateNum").addEventListener("input", e => {
   updateImageTransform({ rotate: Number(e.target.value) || 0 });
 });
 function fillSelectedImageToScreen() {
-  const c = getSelectedClip("image");
+  const c = selected?.type === "image" ? getSelectedClip() : null;
   if (!c) return showToast("Pilih klip gambar di Timeline dulu!", true, 1200);
-  const img = imageCache.get(c.url);
+  const img = c.mediaType === "video"
+    ? (imageCache.get(getVideoCacheKey(c)) || imageCache.get(c.url))
+    : imageCache.get(c.url);
   const dim = getMediaDims(img);
   if (!dim.w || !dim.h) return;
   pushUndo();
@@ -2027,7 +2033,7 @@ function fillSelectedImageToScreen() {
   showToast(`Gambar dipaskan penuh layar (${fillPct}%)!`);
 }
 function toggleMirrorSelectedImage() {
-  const c = getSelectedClip("image");
+  const c = selected?.type === "image" ? getSelectedClip() : null;
   if (!c) return showToast("Pilih klip gambar di Timeline dulu!", true, 1200);
   pushUndo();
   c.mirror = !c.mirror;
@@ -2502,7 +2508,7 @@ document.getElementById("vidMuteChk").addEventListener("change", e => {
   if (!c || c.mediaType !== "video") return;
   pushUndo();
   c.muted = e.target.checked;
-  const vid = imageCache.get(c.url);
+  const vid = imageCache.get(getVideoCacheKey(c)) || imageCache.get(c.url);
   if (vid && vid.tagName === "VIDEO") vid.muted = Boolean(c.muted || isTrackMuted("image", c.trackIndex ?? 0));
   renderTimeline();
 });
@@ -2512,7 +2518,7 @@ document.getElementById("vidVolSlider").addEventListener("input", e => {
   const val = Number(e.target.value) || 0;
   c.volume = val;
   document.getElementById("vidVolVal").textContent = `${val}%`;
-  const vid = imageCache.get(c.url);
+  const vid = imageCache.get(getVideoCacheKey(c)) || imageCache.get(c.url);
   if (vid && vid.tagName === "VIDEO") vid.volume = Math.max(0, Math.min(1, val / 100));
 });
 document.getElementById("extractVideoAudioBtn").addEventListener("click", async () => {
@@ -2528,18 +2534,32 @@ document.getElementById("extractVideoAudioBtn").addEventListener("click", async 
     });
     const data = await res.json();
     if (!res.ok) return showToast(data.error || "Gagal memisahkan audio", true);
-    pushUndo();
-    c.muted = true;
     renderAudioList(data.media.audios || []);
     const buf = await getAudioBuffer(data.url);
+    pushUndo();
+    c.muted = true;
+    const vid = imageCache.get(getVideoCacheKey(c)) || imageCache.get(c.url);
+    if (vid && vid.tagName === "VIDEO") vid.muted = true;
+    const startSec = Number(c.start.toFixed(2));
+    const durSec = Number(Math.min(buf.duration || c.duration, c.duration).toFixed(2));
+    let targetAudTrack = -1;
+    for (let t = 0; t < project.audioTrackCount; t++) {
+      if (lockedTracks.audio[t]) continue;
+      const busy = project.audioClips.some(a => (a.trackIndex ?? 0) === t && a.start < startSec + durSec && (a.start + a.duration) > startSec);
+      if (!busy) { targetAudTrack = t; break; }
+    }
+    if (targetAudTrack === -1) {
+      targetAudTrack = project.audioTrackCount;
+      project.audioTrackCount += 1;
+    }
     const audClip = {
       id: uid(),
       name: data.displayName || data.name,
       fileName: data.name,
       url: data.url,
-      trackIndex: 0,
-      start: Number(c.start.toFixed(2)),
-      duration: Number(Math.min(buf.duration || c.duration, c.duration).toFixed(2)),
+      trackIndex: targetAudTrack,
+      start: startSec,
+      duration: durSec,
       sourceDuration: Number((buf.duration || c.duration).toFixed(2)),
       trimStart: 0,
       volume: c.volume ?? 100,
@@ -2760,6 +2780,7 @@ document.getElementById("txtType1Dur").addEventListener("input", e => {
   const v = Math.max(0.05, parseFloat(e.target.value) || 0.35);
   forEachSelectedText(tc => { tc.type1Dur = v; });
   renderTimeline();
+  renderPreview();
 });
 document.getElementById("txtKaraokeMode").addEventListener("change", e => {
   const list = getSelectedTextClips();
@@ -2774,6 +2795,7 @@ document.getElementById("txtKaraokeMode").addEventListener("change", e => {
 document.getElementById("txtKaraokeColor").addEventListener("input", e => {
   const v = e.target.value;
   forEachSelectedText(tc => { tc.karaokeColor = v; });
+  renderPreview();
 });
 document.querySelectorAll(".k-swatch-btn").forEach(btn => {
   btn.addEventListener("click", () => {
@@ -3209,7 +3231,7 @@ function renderTimeline() {
       if (type === "text") {
         labelSpan.textContent = c.text;
       } else if (c.mediaType === "video") {
-        labelSpan.innerHTML = `${UI_ICONS.video}<span>${c.name}</span>${c.muted ? '<span class="clip-mute-tag">MUTE</span>' : ""}`;
+        labelSpan.innerHTML = `${UI_ICONS.video}<span>${escapeHtml(c.name)}</span>${c.muted ? '<span class="clip-mute-tag">MUTE</span>' : ""}`;
       } else {
         labelSpan.textContent = c.name;
       }
@@ -3666,6 +3688,17 @@ function renderTimeline() {
     lockBtn.title = isLocked ? "Buka kunci layer ini" : "Kunci layer biar nggak kegeser";
     lockBtn.addEventListener("click", () => {
       lockedTracks.image[i] = !lockedTracks.image[i];
+      if (lockedTracks.image[i]) {
+        if (selected?.type === "image") {
+          const curImg = getSelectedClip();
+          if (curImg && (curImg.trackIndex ?? 0) === i) selected = null;
+        }
+        for (const iid of Array.from(selectedImageIds)) {
+          const ic = project.imageClips.find(x => x.id === iid);
+          if (ic && (ic.trackIndex ?? 0) === i) selectedImageIds.delete(iid);
+        }
+        syncInspector();
+      }
       renderTimeline();
     });
     actions.appendChild(lockBtn);
@@ -3703,6 +3736,17 @@ function renderTimeline() {
     lockBtn.title = isLocked ? "Buka kunci track audio ini" : "Kunci track audio biar nggak kegeser";
     lockBtn.addEventListener("click", () => {
       lockedTracks.audio[i] = !lockedTracks.audio[i];
+      if (lockedTracks.audio[i]) {
+        if (selected?.type === "audio") {
+          const curAud = getSelectedClip();
+          if (curAud && (curAud.trackIndex ?? 0) === i) selected = null;
+        }
+        for (const aid of Array.from(selectedAudioIds)) {
+          const ac = project.audioClips.find(x => x.id === aid);
+          if (ac && (ac.trackIndex ?? 0) === i) selectedAudioIds.delete(aid);
+        }
+        syncInspector();
+      }
       renderTimeline();
     });
     actions.appendChild(muteBtn);
@@ -4389,12 +4433,14 @@ previewOverlay.addEventListener("mousedown", e => {
   if (!hitCornerAlready) {
     // Cari panel paling atas (trackIndex terbesar) yang disentuh klik mouse
     const activeImgs = project.imageClips
-      .filter(c => currentTime >= c.start && currentTime < c.start + c.duration)
+      .filter(c => !lockedTracks.image[c.trackIndex ?? 0] && currentTime >= c.start && currentTime < c.start + c.duration)
       .sort((a, b) => (b.trackIndex ?? 0) - (a.trackIndex ?? 0));
     if (activeImgs.length > 0 && (!selected || selected.type !== "text")) {
       let picked = null;
       for (const cand of activeImgs) {
-        const img = imageCache.get(cand.url);
+        const img = cand.mediaType === "video"
+          ? (imageCache.get(getVideoCacheKey(cand)) || imageCache.get(cand.url))
+          : imageCache.get(cand.url);
         const dim = getMediaDims(img);
         if (!dim.w || !dim.h) continue;
         const lt = Math.max(0, Math.min(cand.duration, currentTime - cand.start));
@@ -4618,25 +4664,39 @@ function stopAllAudioNodes() {
   playingAudioNodes = [];
 }
 
-async function startAudioFrom(offsetSec) {
+let playbackToken = 0;
+
+async function startAudioFrom(offsetSec, token = null) {
   stopAllAudioNodes();
-  if (project.audioClips.length === 0) return;
+  if (project.audioClips.length === 0) return true;
   if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
   if (audioCtx.state === "suspended") await audioCtx.resume();
+  if (token !== null && (token !== playbackToken || !isPlaying)) return false;
 
+  const myToken = token !== null ? token : ++playbackToken;
   const now = audioCtx.currentTime;
+  const pending = [];
   for (const clip of project.audioClips) {
     if (isTrackMuted("audio", clip.trackIndex ?? 0)) continue;
     const clipEnd = clip.start + clip.duration;
     if (clipEnd <= offsetSec) continue;
-    const buf = await getAudioBuffer(clip.url);
-
+    try {
+      const buf = await getAudioBuffer(clip.url);
+      if (myToken !== playbackToken || !isPlaying) return false;
+      pending.push({ clip, buf });
+    } catch (_) {
+      // Skip klip audio yang gagal dimuat agar playback tidak macet
+    }
+  }
+  if (myToken !== playbackToken || !isPlaying) return false;
+  const startBase = audioCtx.currentTime;
+  for (const { clip, buf } of pending) {
     const src = audioCtx.createBufferSource();
     src.buffer = buf;
 
     const gain = audioCtx.createGain();
     const vol = Math.max(0, (clip.volume ?? 100) / 100);
-    const when = now + Math.max(0, clip.start - offsetSec);
+    const when = startBase + Math.max(0, clip.start - offsetSec);
     const playOffset = Math.max(0, offsetSec - clip.start);
     const bufOffset = (clip.trimStart || 0) + playOffset;
     const playDur = Math.max(0.01, clip.duration - playOffset);
@@ -4659,20 +4719,23 @@ async function startAudioFrom(offsetSec) {
     src.start(when, bufOffset, playDur);
     playingAudioNodes.push(src);
   }
+  return true;
 }
 
 async function startPlayback() {
   const total = getTotalDuration();
   if (currentTime >= total - 0.05) currentTime = 0;
+  const token = ++playbackToken;
   isPlaying = true;
   ovCtx.clearRect(0, 0, previewOverlay.width, previewOverlay.height);
   playPauseBtn.innerHTML = UI_ICONS.pause;
-  playStartWall = performance.now();
   playStartTimeline = currentTime;
-  await startAudioFrom(currentTime);
+  const ok = await startAudioFrom(currentTime, token);
+  if (!ok || token !== playbackToken || !isPlaying) return;
+  playStartWall = performance.now();
 
   function loop() {
-    if (!isPlaying) return;
+    if (!isPlaying || token !== playbackToken) return;
     currentTime = playStartTimeline + (performance.now() - playStartWall) / 1000;
     if (currentTime >= getTotalDuration()) {
       currentTime = getTotalDuration();
@@ -4721,7 +4784,7 @@ async function selectWebCodecsConfig(width, height, fps) {
   }
   const evenW = Math.max(2, width - (width % 2));
   const evenH = Math.max(2, height - (height % 2));
-  const bitrate = fps >= 50 ? 14_000_000 : 10_000_000;
+  const bitrate = fps >= 50 ? 24_000_000 : 18_000_000;
   for (const codec of WEBCODECS_CODECS) {
     const variants = [
       {
@@ -4732,7 +4795,17 @@ async function selectWebCodecsConfig(width, height, fps) {
         bitrate,
         bitrateMode: "variable",
         hardwareAcceleration: "prefer-hardware",
-        latencyMode: "realtime",
+        latencyMode: "quality",
+        avc: { format: "annexb" }
+      },
+      {
+        codec,
+        width: evenW,
+        height: evenH,
+        framerate: fps,
+        bitrate,
+        bitrateMode: "variable",
+        hardwareAcceleration: "prefer-hardware",
         avc: { format: "annexb" }
       },
       {
@@ -4749,7 +4822,13 @@ async function selectWebCodecsConfig(width, height, fps) {
       try {
         const support = await window.VideoEncoder.isConfigSupported(cfg);
         if (support && support.supported) {
-          return { config: support.config || cfg, codec };
+          const finalCfg = support.config || cfg;
+          return {
+            config: finalCfg,
+            codec,
+            bitrateMbps: Math.round((finalCfg.bitrate || bitrate) / 1_000_000),
+            latencyMode: finalCfg.latencyMode || cfg.latencyMode || "default"
+          };
         }
       } catch (_) {}
     }
@@ -4903,7 +4982,7 @@ function openExportConfirm() {
       if (!el || !exportConfirmModal || exportConfirmModal.hidden) return;
       const fbLabel = srvInfo?.ffmpegEncoder || "FFmpeg Fallback";
       el.textContent = wc
-        ? `WebCodecs GPU (${wc.codec}) · Fallback: ${fbLabel}`
+        ? `WebCodecs GPU (${wc.codec} · ${wc.bitrateMbps} Mbps · ${wc.latencyMode}) · Fallback: ${fbLabel}`
         : `FFmpeg Fallback: ${fbLabel}`;
     });
   }
@@ -5284,11 +5363,32 @@ async function startExportRender() {
     const totalFrames = Math.max(1, Math.ceil(totalDuration * fps));
     const audioTracks = buildExportAudioTracks();
 
+    // Pastikan seluruh panel gambar selesai didecode sebelum frame 0 dirender
+    const staticImgs = project.imageClips.filter(c => c.mediaType !== "video" && c.url);
+    if (staticImgs.length > 0) {
+      statusEl.textContent = "Memuat semua panel gambar...";
+      await Promise.all(staticImgs.map(c => {
+        const existing = imageCache.get(c.url);
+        if (existing && existing.complete && existing.naturalWidth > 0) return Promise.resolve();
+        const img = preloadImage(c.url, c.name);
+        if (!img || (img.complete && img.naturalWidth > 0)) return Promise.resolve();
+        return new Promise(resolve => {
+          const done = () => resolve();
+          img.addEventListener("load", done, { once: true });
+          img.addEventListener("error", done, { once: true });
+          setTimeout(done, 4000);
+        });
+      }));
+      if (exportCancelRequested) return;
+    }
+
     // Dedicated offscreen canvas + MessageChannel yield: kebal throttling walau mouse diam total!
     const exportCanvas = document.createElement("canvas");
     exportCanvas.width = project.width;
     exportCanvas.height = project.height;
     const exportCtx = exportCanvas.getContext("2d", { alpha: false });
+    exportCtx.imageSmoothingEnabled = true;
+    exportCtx.imageSmoothingQuality = "high";
 
     const yieldChannel = new MessageChannel();
     const fastYield = () => new Promise(resolve => {
@@ -5410,6 +5510,7 @@ window.addEventListener("keydown", e => {
   }
 
   if (["INPUT", "TEXTAREA", "SELECT"].includes(tag)) return;
+  if (isExporting) return;
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
     e.preventDefault();
     if (e.shiftKey) redo(); else undo();
@@ -5444,16 +5545,16 @@ window.addEventListener("keydown", e => {
     }
     return;
   }
-  if (e.key.toLowerCase() === "k") {
+  if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === "k") {
     e.preventDefault();
     setKeyframeAtPlayhead();
-  } else if (e.key.toLowerCase() === "b") {
+  } else if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === "b") {
     e.preventDefault();
     splitSelectedClip();
-  } else if (e.key.toLowerCase() === "q") {
+  } else if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === "q") {
     e.preventDefault();
     trimClipAtPlayhead("left");
-  } else if (e.key.toLowerCase() === "w") {
+  } else if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === "w") {
     e.preventDefault();
     trimClipAtPlayhead("right");
   } else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
@@ -5494,7 +5595,6 @@ window.addEventListener("keydown", e => {
 
 
 // --- Resizable Panels (1 tata letak terpadu: Media kiri | Preview tengah | Inspektor kanan | Timeline bawah) ---
-const timelineArea = document.getElementById("timelineArea");
 const timelineResizer = document.getElementById("timelineResizer");
 
 window.addEventListener("resize", () => {
@@ -5595,7 +5695,7 @@ function buildProjectPayload() {
   };
 }
 
-function saveProjectState(silent = true, forceDisk = false, allowClear = false) {
+function saveProjectState(silent = true, forceDisk = false, allowClear = false, keepalive = false) {
   if (!isRestored && !forceDisk) return;
   try {
     const payload = buildProjectPayload();
@@ -5608,7 +5708,8 @@ function saveProjectState(silent = true, forceDisk = false, allowClear = false) 
       fetch(allowClear ? "/api/project/save?clear=1" : "/api/project/save", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: str
+        body: str,
+        keepalive
       }).then(() => {
         if (autoSaveBadge) autoSaveBadge.textContent = "Tersimpan";
       }).catch(() => {});
@@ -5643,13 +5744,15 @@ async function restoreProjectState() {
       project.fps = saved.fps;
       if (fpsSelect) fpsSelect.value = String(project.fps);
     }
-    project.imageTrackCount = saved.imageTrackCount || 1;
-    project.audioTrackCount = saved.audioTrackCount || 2;
     project.imageClips = saved.imageClips || [];
     project.textClips = saved.textClips || [];
-    const maxUsedText = project.textClips.reduce((m, x) => Math.max(m, x.trackIndex ?? 0), 0);
-    project.textTrackCount = Math.max(saved.textTrackCount || 1, maxUsedText + 1);
     project.audioClips = saved.audioClips || [];
+    const maxUsedImg = project.imageClips.reduce((m, x) => Math.max(m, x.trackIndex ?? 0), 0);
+    const maxUsedText = project.textClips.reduce((m, x) => Math.max(m, x.trackIndex ?? 0), 0);
+    const maxUsedAud = project.audioClips.reduce((m, x) => Math.max(m, x.trackIndex ?? 0), 0);
+    project.imageTrackCount = Math.max(saved.imageTrackCount || 1, maxUsedImg + 1);
+    project.textTrackCount = Math.max(saved.textTrackCount || 1, maxUsedText + 1);
+    project.audioTrackCount = Math.max(saved.audioTrackCount || 2, maxUsedAud + 1);
     project.mutedTracks = {
       image: (saved.mutedTracks?.image && typeof saved.mutedTracks.image === "object") ? { ...saved.mutedTracks.image } : {},
       audio: (saved.mutedTracks?.audio && typeof saved.mutedTracks.audio === "object") ? { ...saved.mutedTracks.audio } : {}
@@ -5657,7 +5760,10 @@ async function restoreProjectState() {
     if (saved.watermark) project.watermark = { ...project.watermark, ...saved.watermark };
     syncWatermarkBtn();
     lastSavedHash = JSON.stringify(buildProjectPayload());
-    for (const c of project.imageClips) { if (c.mediaType === "video") preloadVideo(c.url); else preloadImage(c.url, c.name); }
+    for (const c of project.imageClips) {
+      if (c.mediaType === "video") preloadVideo(c.url, getVideoCacheKey(c));
+      else preloadImage(c.url, c.name);
+    }
     for (const a of project.audioClips) {
       getAudioBuffer(a.url).then(() => renderTimeline()).catch(() => {});
     }
@@ -5672,6 +5778,7 @@ async function restoreProjectState() {
 document.getElementById("saveProjBtn").addEventListener("click", () => saveProjectState(false, true));
 document.getElementById("clearProjBtn").addEventListener("click", async () => {
   if (!confirm("Kosongkan semua klip di timeline untuk mulai video baru?")) return;
+  pausePlayback();
   pushUndo();
   project.imageClips = [];
   project.textClips = [];
@@ -5680,6 +5787,11 @@ document.getElementById("clearProjBtn").addEventListener("click", async () => {
   project.textTrackCount = 1;
   project.audioTrackCount = 2;
   project.mutedTracks = { image: {}, audio: {} };
+  lockedTracks.text = {};
+  lockedTracks.image = {};
+  lockedTracks.audio = {};
+  clearAllMultiSelection();
+  selectedKfIdx = null;
   selected = null;
   currentTime = 0;
   saveProjectState(true, true, true);
@@ -5705,7 +5817,7 @@ function scheduleAutoSave() {
 ["input", "change", "mouseup", "drop", "keyup"].forEach(ev => {
   document.addEventListener(ev, scheduleAutoSave, { passive: true, capture: true });
 });
-window.addEventListener("beforeunload", () => saveProjectState(true));
+window.addEventListener("beforeunload", () => saveProjectState(true, false, false, true));
 
 
 // --- Watermark Channel (Font manga_temple) ---
@@ -5845,17 +5957,17 @@ function openCropModal() {
     snap.getContext("2d").drawImage(vid, 0, 0, snap.width, snap.height);
     cropImgEl.src = snap.toDataURL("image/jpeg", 0.9);
     const initBox = clip.crop ? { ...clip.crop } : { x: 0.08, y: 0.08, w: 0.84, h: 0.84 };
-    cropState = { clip, img: { naturalWidth: vid.videoWidth, naturalHeight: vid.videoHeight }, box: initBox, mode: null };
+    cropState = { clip, img: { naturalWidth: vid.videoWidth, naturalHeight: vid.videoHeight }, box: initBox };
     cropModal.hidden = false;
     renderCropBox();
     return;
   }
-  const img = (clip.mediaType === "video" ? imageCache.get(getVideoCacheKey(clip)) : null) || imageCache.get(clip.url);
+  const img = imageCache.get(clip.url);
   if (!img || !img.complete || !img.naturalWidth) return showToast("Gambar belum selesai dimuat.", true);
 
   cropImgEl.src = img.src;
   const initBox = clip.crop ? { ...clip.crop } : { x: 0.08, y: 0.08, w: 0.84, h: 0.84 };
-  cropState = { clip, img, box: initBox, mode: null };
+  cropState = { clip, img, box: initBox };
   cropModal.hidden = false;
   renderCropBox();
 }
@@ -5891,10 +6003,12 @@ cropStage.addEventListener("mousedown", e => {
       b.x = Math.max(0, Math.min(1 - sb.w, sb.x + dx));
       b.y = Math.max(0, Math.min(1 - sb.h, sb.y + dy));
     } else if (mode === "new") {
-      b.x = Math.min(startX, cur.nx);
-      b.y = Math.min(startY, cur.ny);
-      b.w = Math.max(minS, Math.abs(cur.nx - startX));
-      b.h = Math.max(minS, Math.abs(cur.ny - startY));
+      const w = Math.max(minS, Math.abs(cur.nx - startX));
+      const h = Math.max(minS, Math.abs(cur.ny - startY));
+      b.x = Math.max(0, Math.min(1 - w, Math.min(startX, cur.nx)));
+      b.y = Math.max(0, Math.min(1 - h, Math.min(startY, cur.ny)));
+      b.w = Math.min(1 - b.x, w);
+      b.h = Math.min(1 - b.y, h);
     } else {
       let x1 = sb.x, y1 = sb.y, x2 = sb.x + sb.w, y2 = sb.y + sb.h;
       if (mode.includes("l")) x1 = Math.max(0, Math.min(x2 - minS, cur.nx));
@@ -6136,10 +6250,8 @@ if (shutdownServerBtn) {
 
   let loadedSrtContent = "";
   let whisperReady = false;
-  let activeSubTab = "whisper";
 
   function setSubTab(tab) {
-    activeSubTab = tab;
     document.querySelectorAll(".sub-tab-btn").forEach(b => {
       b.classList.toggle("active", b.dataset.subtab === tab);
     });
@@ -6209,7 +6321,9 @@ if (shutdownServerBtn) {
     refreshWhisperStatus();
   });
 
-  autoSubCloseBtn.addEventListener("click", () => { autoSubModal.hidden = true; });
+  autoSubCloseBtn.addEventListener("click", () => {
+    if (!runAutoSubBtn.disabled) autoSubModal.hidden = true;
+  });
   autoSubModal.addEventListener("click", e => {
     if (e.target === autoSubModal && !runAutoSubBtn.disabled) autoSubModal.hidden = true;
   });
@@ -6417,7 +6531,8 @@ if (shutdownServerBtn) {
     }
     pushUndo();
     if (subReplaceOld.checked) {
-      project.textClips = newClips;
+      const keptLocked = project.textClips.filter(c => lockedTracks.text[c.trackIndex ?? 0]);
+      project.textClips = [...keptLocked, ...newClips].sort((a, b) => a.start - b.start);
     } else {
       project.textClips.push(...newClips);
       project.textClips.sort((a, b) => a.start - b.start);
@@ -6474,7 +6589,7 @@ if (shutdownServerBtn) {
       applyGeneratedClips(clips, `Whisper ${data.modelName || ""}`.trim());
     } catch (err) {
       autoSubProgress.textContent = `${err.message}`;
-      showToast(`Auto-Subtitle gagal: ${err.message}`);
+      showToast(`Auto-Subtitle gagal: ${err.message}`, true);
     } finally {
       runAutoSubBtn.disabled = false;
     }
@@ -6482,9 +6597,11 @@ if (shutdownServerBtn) {
 
   // --- Tombol: Import .SRT ---
   importSrtApplyBtn.addEventListener("click", () => {
-    const rawSrt = (loadedSrtContent && srtFileInput.files?.length) ? loadedSrtContent : (srtPasteInput.value || loadedSrtContent);
+    const pasted = srtPasteInput.value || "";
+    const isFilePreview = loadedSrtContent && pasted === (loadedSrtContent.slice(0, 1200) + (loadedSrtContent.length > 1200 ? "\n..." : ""));
+    const rawSrt = (loadedSrtContent && (!pasted.trim() || isFilePreview)) ? loadedSrtContent : pasted;
     if (!rawSrt || !rawSrt.trim()) {
-      showToast("Pilih file .SRT atau paste isi .SRT dulu!");
+      showToast("Pilih file .SRT atau paste isi .SRT dulu!", true);
       return;
     }
     let words = parseSrtToWords(rawSrt);
@@ -6540,6 +6657,7 @@ if (shutdownServerBtn) {
       if (repInterval) { clearInterval(repInterval); repInterval = null; }
       window.removeEventListener("mouseup", stop);
       window.removeEventListener("mouseleave", stop);
+      window.removeEventListener("blur", stop);
     };
     btn.addEventListener("mousedown", e => {
       e.preventDefault();
@@ -6551,6 +6669,7 @@ if (shutdownServerBtn) {
       }, 320);
       window.addEventListener("mouseup", stop);
       window.addEventListener("mouseleave", stop);
+      window.addEventListener("blur", stop);
     });
   }
 

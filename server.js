@@ -188,6 +188,29 @@ function listMediaFiles() {
   return { images, audios, videos };
 }
 
+function isSafeFileName(name) {
+  return Boolean(name && name !== "." && name !== "..");
+}
+
+function isRegularFile(filePath) {
+  try { return fs.statSync(filePath).isFile(); } catch (_) { return false; }
+}
+
+function pipeFileStream(stream, res) {
+  stream.on("error", () => {
+    if (!res.headersSent) {
+      res.writeHead(404);
+      res.end("Not found");
+    } else {
+      try { res.end(); } catch (_) {}
+    }
+  });
+  res.on("close", () => {
+    if (!stream.destroyed) stream.destroy();
+  });
+  return stream.pipe(res);
+}
+
 // === Helper: Streaming File dengan HTTP Range (206 Partial Content) agar <video> bisa di-scrub & seek mulus ===
 function streamFileWithRange(req, res, filePath, contentType, extraHeaders = {}) {
   const stat = fs.statSync(filePath);
@@ -202,26 +225,43 @@ function streamFileWithRange(req, res, filePath, contentType, extraHeaders = {})
   const range = req.headers.range;
   if (range) {
     const m = /^bytes=(\d*)-(\d*)$/.exec(range);
-    if (m) {
-      const start = m[1] ? parseInt(m[1], 10) : 0;
-      const end = m[2] ? Math.min(total - 1, parseInt(m[2], 10)) : total - 1;
-      if (start <= end && start < total) {
-        res.writeHead(206, {
-          ...baseHeaders,
-          "Content-Range": `bytes ${start}-${end}/${total}`,
-          "Content-Length": end - start + 1
-        });
-        if (req.method === "HEAD") return res.end();
-        return fs.createReadStream(filePath, { start, end }).pipe(res);
-      }
+    if (!m || (!m[1] && !m[2])) {
+      res.writeHead(416, { ...baseHeaders, "Content-Range": `bytes */${total}` });
+      return res.end();
     }
+    let start = 0;
+    let end = total - 1;
+    if (!m[1] && m[2]) {
+      // Suffix range: bytes=-500 -> 500 bytes terakhir
+      const suffix = parseInt(m[2], 10);
+      if (!Number.isFinite(suffix) || suffix <= 0) {
+        res.writeHead(416, { ...baseHeaders, "Content-Range": `bytes */${total}` });
+        return res.end();
+      }
+      start = Math.max(0, total - suffix);
+      end = total - 1;
+    } else {
+      start = parseInt(m[1], 10);
+      end = m[2] ? Math.min(total - 1, parseInt(m[2], 10)) : total - 1;
+    }
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start > end || start < 0 || start >= total) {
+      res.writeHead(416, { ...baseHeaders, "Content-Range": `bytes */${total}` });
+      return res.end();
+    }
+    res.writeHead(206, {
+      ...baseHeaders,
+      "Content-Range": `bytes ${start}-${end}/${total}`,
+      "Content-Length": end - start + 1
+    });
+    if (req.method === "HEAD") return res.end();
+    return pipeFileStream(fs.createReadStream(filePath, { start, end }), res);
   }
   res.writeHead(200, {
     ...baseHeaders,
     "Content-Length": total
   });
   if (req.method === "HEAD") return res.end();
-  return fs.createReadStream(filePath).pipe(res);
+  return pipeFileStream(fs.createReadStream(filePath), res);
 }
 
 // === Helper: Probe durasi & audio video via ffprobe ===
@@ -518,18 +558,18 @@ const ENCODER_CANDIDATES = [
       "-hide_banner", "-loglevel", "error",
       "-f", "lavfi", "-i", "color=c=black:s=1280x720:d=0.1:r=30",
       "-frames:v", "2",
-      "-c:v", "h264_amf", "-usage", "transcoding", "-quality", "balanced",
-      "-rc", "cqp", "-qp_i", "18", "-qp_p", "18",
+      "-c:v", "h264_amf", "-usage", "transcoding", "-quality", "quality",
+      "-rc", "cqp", "-qp_i", "16", "-qp_p", "16",
       "-pix_fmt", "yuv420p", "-f", "null", "-"
     ],
     args: [
       "-vf", `${BASE_BT709_VF},format=yuv420p`,
       "-c:v", "h264_amf",
       "-usage", "transcoding",
-      "-quality", "balanced",
+      "-quality", "quality",
       "-rc", "cqp",
-      "-qp_i", "18",
-      "-qp_p", "18",
+      "-qp_i", "16",
+      "-qp_p", "16",
       "-profile:v", "high",
       "-pix_fmt", "yuv420p",
       "-color_range", "tv",
@@ -681,7 +721,9 @@ async function cleanupExportSession(session, { removePartialOutput = true } = {}
     });
   }
   if (session.proc && !session.exited) {
-    try { session.proc.stdin.destroy(); } catch (_) {}
+    if (session.proc.stdin) {
+      try { session.proc.stdin.destroy(); } catch (_) {}
+    }
     try { session.proc.kill("SIGKILL"); } catch (_) {}
     await new Promise(resolve => {
       if (session.exited) return resolve();
@@ -708,12 +750,20 @@ let folderWatcher = null;
 let folderWatchTimer = null;
 
 function broadcastFolderChange() {
-  for (const res of folderSseClients) {
-    try { res.write(`event: folder-changed\ndata: {"ts":${Date.now()}}\n\n`); } catch (_) {}
+  for (const res of Array.from(folderSseClients)) {
+    try {
+      res.write(`event: folder-changed\ndata: {"ts":${Date.now()}}\n\n`);
+    } catch (_) {
+      folderSseClients.delete(res);
+    }
   }
 }
 
 function attachFolderWatcher(dirPath) {
+  if (folderWatchTimer) {
+    clearTimeout(folderWatchTimer);
+    folderWatchTimer = null;
+  }
   if (folderWatcher) {
     try { folderWatcher.close(); } catch (_) {}
     folderWatcher = null;
@@ -724,7 +774,9 @@ function attachFolderWatcher(dirPath) {
       clearTimeout(folderWatchTimer);
       folderWatchTimer = setTimeout(broadcastFolderChange, 220);
     });
-    folderWatcher.on("error", () => {});
+    folderWatcher.on("error", () => {
+      folderWatcher = null;
+    });
   } catch (_) {}
 }
 attachFolderWatcher(config.panelsFolder);
@@ -732,8 +784,10 @@ attachFolderWatcher(config.panelsFolder);
 function buildAudioFilterArgs({ audioTracks, totalDuration }) {
   const args = [];
   const validAudios = (audioTracks || []).filter(a => {
-    const p = path.join(MEDIA_DIR, path.basename(a.fileName || ""));
-    return fs.existsSync(p);
+    const safe = path.basename(a.fileName || "");
+    if (!isSafeFileName(safe)) return false;
+    const p = path.join(MEDIA_DIR, safe);
+    return isRegularFile(p);
   });
 
   for (const a of validAudios) {
@@ -786,19 +840,21 @@ function buildAudioFilterArgs({ audioTracks, totalDuration }) {
   return args;
 }
 
-function buildFfmpegArgs({ width, height, fps, totalDuration, audioTracks, outputPath }) {
+function buildFfmpegArgs({ fps, totalDuration, audioTracks, outputPath }) {
+  const safeFps = Math.max(1, Number(fps) || 30);
+  const safeDur = Math.max(0.1, Number(totalDuration) || 5).toFixed(3);
   const args = [
     "-y",
     "-f", "image2pipe",
     "-c:v", "mjpeg",
-    "-framerate", String(fps),
+    "-framerate", String(safeFps),
     "-i", "-"
   ];
   args.push(...buildAudioFilterArgs({ audioTracks, totalDuration }));
   args.push(
     ...MASTER_ENCODER.args,
     "-movflags", "+faststart",
-    "-shortest",
+    "-t", safeDur,
     outputPath
   );
   return args;
@@ -806,6 +862,7 @@ function buildFfmpegArgs({ width, height, fps, totalDuration, audioTracks, outpu
 
 function buildMuxFfmpegArgs({ h264Path, fps, totalDuration, audioTracks, outputPath, hasBFrames = false }) {
   const safeFps = Math.max(1, Number(fps) || 30);
+  const safeDur = Math.max(0.1, Number(totalDuration) || 5).toFixed(3);
   const args = [
     "-y",
     "-fflags", "+genpts",
@@ -816,13 +873,10 @@ function buildMuxFfmpegArgs({ h264Path, fps, totalDuration, audioTracks, outputP
   args.push(...buildAudioFilterArgs({ audioTracks, totalDuration }));
   args.push("-c:v", "copy");
   if (!hasBFrames) {
-    // Raw Annex-B tidak membawa timestamp container; setts menjaga PTS/DTS exact CFR & mencegah -shortest membuang audio
+    // Raw Annex-B tidak membawa timestamp container; setts menjaga PTS/DTS exact CFR & pakai -t agar audio pendek tidak memotong video
     args.push("-bsf:v", `setts=ts=N/(${safeFps}*TB)`);
-    args.push("-movflags", "+faststart", "-shortest", outputPath);
-  } else {
-    // Jika encoder mengeluarkan B-frames, hindari overwrite PTS dengan N/fps dan pakai batas -t agar audio tetap utuh
-    args.push("-movflags", "+faststart", "-t", Math.max(0.1, Number(totalDuration) || 5).toFixed(3), outputPath);
   }
+  args.push("-movflags", "+faststart", "-t", safeDur, outputPath);
   return args;
 }
 
@@ -838,10 +892,15 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname === "/api/shutdown" && req.method === "POST") {
       sendJson(res, 200, { ok: true });
-      setTimeout(() => {
+      const pending = activeExport;
+      activeExport = null;
+      setTimeout(async () => {
+        if (pending) {
+          try { await cleanupExportSession(pending, { removePartialOutput: true }); } catch (_) {}
+        }
         try { server.close(() => process.exit(0)); } catch (_) { process.exit(0); }
         setTimeout(() => process.exit(0), 600);
-      }, 150);
+      }, 100);
       return;
     }
 
@@ -854,7 +913,12 @@ const server = http.createServer(async (req, res) => {
       res.write(`event: connected\ndata: {"ok":true}\n\n`);
       folderSseClients.add(res);
       const keepAlive = setInterval(() => {
-        try { res.write(": ping\n\n"); } catch (_) {}
+        try {
+          res.write(": ping\n\n");
+        } catch (_) {
+          clearInterval(keepAlive);
+          folderSseClients.delete(res);
+        }
       }, 25000);
       req.on("close", () => {
         clearInterval(keepAlive);
@@ -881,12 +945,12 @@ const server = http.createServer(async (req, res) => {
       const urlStr = String(body.url || "");
       let targetDir = null;
       let rawName = "";
-      if (urlStr.startsWith("/folder-file/") || urlStr.startsWith("/panel-file/")) {
+      if (urlStr.startsWith("/folder-file/")) {
         targetDir = config.panelsFolder;
-        rawName = decodeURIComponent(urlStr.split("?")[0].replace(/^\/(folder-file|panel-file)\//, ""));
+        rawName = decodeURIComponent(urlStr.split("?")[0].slice("/folder-file/".length));
       } else if (urlStr.startsWith("/media/")) {
         targetDir = MEDIA_DIR;
-        rawName = decodeURIComponent(urlStr.slice("/media/".length));
+        rawName = decodeURIComponent(urlStr.split("?")[0].slice("/media/".length));
       } else if (body.name) {
         targetDir = config.panelsFolder;
         rawName = String(body.name);
@@ -895,8 +959,11 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 400, { error: "Target file tidak valid." });
       }
       const safeName = path.basename(rawName);
+      if (!isSafeFileName(safeName)) {
+        return sendJson(res, 400, { error: "Nama file tidak valid." });
+      }
       const fullPath = path.join(targetDir, safeName);
-      if (fs.existsSync(fullPath) && fs.statSync(fullPath).isFile()) {
+      if (isRegularFile(fullPath)) {
         fs.unlinkSync(fullPath);
       }
       return sendJson(res, 200, {
@@ -924,7 +991,7 @@ const server = http.createServer(async (req, res) => {
 
     // --- API: Upload media (Audio, Gambar, atau Video Jadi seperti Outro) ---
     if (pathname === "/api/upload-media" && req.method === "POST") {
-      const rawName = decodeURIComponent(reqUrl.searchParams.get("name") || "file.bin");
+      const rawName = reqUrl.searchParams.get("name") || "file.bin";
       const uploadMode = reqUrl.searchParams.get("mode") || "";
       const safeName = path.basename(rawName).replace(/[<>:"/\\|?*]+/g, "_");
       const finalName = `${Date.now()}_${safeName}`;
@@ -968,7 +1035,7 @@ const server = http.createServer(async (req, res) => {
               await runProcessAsync("ffmpeg", [
                 "-y", "-i", fullOut,
                 "-map", "0:v:0", "-map", "0:a:0?", "-sn", "-dn",
-                "-c:v", "libx264", "-preset", "ultrafast", "-crf", "20", "-g", "30", "-keyint_min", "30",
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-g", "30", "-keyint_min", "30",
                 "-pix_fmt", "yuv420p",
                 "-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-ac", "2",
                 "-movflags", "+faststart",
@@ -977,7 +1044,8 @@ const server = http.createServer(async (req, res) => {
               converted = fs.existsSync(fixedPath) && fs.statSync(fixedPath).size > 0;
             } catch (convErr) {
               console.warn("[UPLOAD VIDEO CONVERT]", convErr.message);
-              try { if (fs.existsSync(fixedPath)) fs.unlinkSync(fixedPath); } catch (_) {}
+              await safeUnlinkFile(fixedPath);
+              await safeUnlinkFile(fullOut);
               return sendJson(res, 500, { error: `Gagal memproses video ${safeName}: ${convErr.message}` });
             }
           }
@@ -1000,9 +1068,9 @@ const server = http.createServer(async (req, res) => {
 
     // --- API: Cek metadata file video yang sudah ada di media/ ---
     if (pathname === "/api/probe-media" && req.method === "GET") {
-      const safeFile = path.basename(decodeURIComponent(reqUrl.searchParams.get("name") || ""));
+      const safeFile = path.basename(reqUrl.searchParams.get("name") || "");
       const fullPath = path.join(MEDIA_DIR, safeFile);
-      if (!safeFile || !fs.existsSync(fullPath)) {
+      if (!isSafeFileName(safeFile) || !isRegularFile(fullPath)) {
         return sendJson(res, 404, { error: "File video tidak ditemukan di folder media/." });
       }
       const meta = await probeVideoFile(fullPath);
@@ -1014,7 +1082,7 @@ const server = http.createServer(async (req, res) => {
       const body = await readJsonBody(req);
       const safeFile = path.basename(String(body.fileName || ""));
       const srcPath = path.join(MEDIA_DIR, safeFile);
-      if (!safeFile || !fs.existsSync(srcPath)) {
+      if (!isSafeFileName(safeFile) || !isRegularFile(srcPath)) {
         return sendJson(res, 400, { error: "File video tidak ditemukan di folder media/." });
       }
       const meta = await probeVideoFile(srcPath);
@@ -1085,10 +1153,11 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 400, { error: "File gambar panel tidak ditemukan." });
       }
       const scale = Number(body.scale) === 4 ? 4 : 2;
-      const noise = Math.max(-1, Math.min(3, Number(body.noise ?? 1)));
+      const noiseRaw = Number(body.noise ?? 1);
+      const noise = Math.max(-1, Math.min(3, Number.isFinite(noiseRaw) ? Math.round(noiseRaw) : 1));
       const cacheFile = getHdCacheFileName(srcPath, info.engine, scale, noise);
       const outPath = path.join(HD_CACHE_DIR, cacheFile);
-      if (fs.existsSync(outPath) && fs.statSync(outPath).size > 0) {
+      if (isRegularFile(outPath) && fs.statSync(outPath).size > 0) {
         return sendJson(res, 200, {
           ok: true,
           cached: true,
@@ -1097,8 +1166,14 @@ const server = http.createServer(async (req, res) => {
         });
       }
       const uArgs = ["-i", srcPath, "-o", outPath, "-s", String(scale), "-n", String(noise), "-f", "png"];
-      await runProcessAsync(info.exePath, uArgs, { cwd: path.dirname(info.exePath) });
-      if (!fs.existsSync(outPath)) {
+      try {
+        await runProcessAsync(info.exePath, uArgs, { cwd: path.dirname(info.exePath) });
+      } catch (err) {
+        await safeUnlinkFile(outPath);
+        throw err;
+      }
+      if (!isRegularFile(outPath) || fs.statSync(outPath).size === 0) {
+        await safeUnlinkFile(outPath);
         throw new Error("Proses AI HD selesai tapi file hasil tidak terbentuk.");
       }
       return sendJson(res, 200, {
@@ -1123,7 +1198,9 @@ const server = http.createServer(async (req, res) => {
           }
         } catch (_) {}
       }
-      fs.writeFileSync(AUTOSAVE_PATH, JSON.stringify(body, null, 2), "utf8");
+      const tmpAutosave = `${AUTOSAVE_PATH}.tmp`;
+      fs.writeFileSync(tmpAutosave, JSON.stringify(body, null, 2), "utf8");
+      fs.renameSync(tmpAutosave, AUTOSAVE_PATH);
       return sendJson(res, 200, { ok: true, savedAt: new Date().toISOString() });
     }
     if (pathname === "/api/project/load" && req.method === "GET") {
@@ -1141,7 +1218,10 @@ const server = http.createServer(async (req, res) => {
       let deleted = 0;
       if (fs.existsSync(MEDIA_DIR)) {
         for (const f of fs.readdirSync(MEDIA_DIR)) {
-          try { fs.unlinkSync(path.join(MEDIA_DIR, f)); deleted++; } catch (_) {}
+          if (f === ".gitkeep") continue;
+          const p = path.join(MEDIA_DIR, f);
+          if (!isRegularFile(p)) continue;
+          try { fs.unlinkSync(p); deleted++; } catch (_) {}
         }
       }
       return sendJson(res, 200, { ok: true, deleted });
@@ -1190,17 +1270,18 @@ const server = http.createServer(async (req, res) => {
       const body = await readJsonBody(req);
       const safeAudio = path.basename(String(body.fileName || ""));
       const audioPath = path.join(MEDIA_DIR, safeAudio);
-      if (!safeAudio || !fs.existsSync(audioPath)) {
+      if (!isSafeFileName(safeAudio) || !isRegularFile(audioPath)) {
         return sendJson(res, 400, { error: "File audio VO tidak ditemukan di folder media/." });
       }
 
       const clipStart = Math.max(0, Number(body.clipStart) || 0);
       const trimStart = Math.max(0, Number(body.trimStart) || 0);
-      const duration = Math.max(0.2, Number(body.duration) || 0);
+      const rawDur = Number(body.duration) || 0;
+      const duration = rawDur > 0 ? Math.max(0.2, rawDur) : 0;
       const language = String(body.language || "id").replace(/[^a-z]/gi, "") || "id";
       const promptText = String(body.promptText || "").trim();
 
-      const stamp = Date.now();
+      const stamp = `${Date.now()}_${crypto.randomBytes(3).toString("hex")}`;
       const tmpWav = path.join(WHISPER_DIR, `_tmp_vo_${stamp}.wav`);
       const tmpOutBase = path.join(WHISPER_DIR, `_tmp_sub_${stamp}`);
       const tmpJson = `${tmpOutBase}.json`;
@@ -1266,7 +1347,7 @@ const server = http.createServer(async (req, res) => {
       const body = await readJsonBody(req);
       const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
       const rand = crypto.randomBytes(4).toString("hex");
-      const outName = `yora_video_${stamp}.mp4`;
+      const outName = `yora_video_${stamp}_${rand.slice(0, 4)}.mp4`;
       const outputPath = path.join(EXPORTS_DIR, outName);
       const tempH264Path = path.join(os.tmpdir(), `yora_tmp_export_${Date.now()}_${rand}.h264`);
       const ws = fs.createWriteStream(tempH264Path);
@@ -1274,7 +1355,6 @@ const server = http.createServer(async (req, res) => {
         mode: "webcodecs",
         ws,
         wsError: null,
-        wsClosed: false,
         tempH264Path,
         bytesWritten: 0,
         proc: null,
@@ -1290,7 +1370,6 @@ const server = http.createServer(async (req, res) => {
         getStderr: () => ""
       };
       ws.on("error", err => { sessionObj.wsError = err.message; });
-      ws.on("close", () => { sessionObj.wsClosed = true; });
       activeExport = sessionObj;
       return sendJson(res, 200, {
         ok: true,
@@ -1430,12 +1509,11 @@ const server = http.createServer(async (req, res) => {
       }
       const body = await readJsonBody(req);
       const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
-      const outName = `yora_video_${stamp}.mp4`;
+      const rand = crypto.randomBytes(2).toString("hex");
+      const outName = `yora_video_${stamp}_${rand}.mp4`;
       const outputPath = path.join(EXPORTS_DIR, outName);
 
       const args = buildFfmpegArgs({
-        width: body.width || 1080,
-        height: body.height || 1920,
         fps: body.fps || 30,
         totalDuration: body.totalDuration || 5,
         audioTracks: body.audioTracks || [],
@@ -1486,9 +1564,15 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (pathname === "/api/export/frames-batch" && req.method === "POST") {
-      if (!activeExport || activeExport.mode !== "jpeg") return sendJson(res, 400, { error: "Tidak ada sesi export JPEG aktif." });
+      if (!activeExport || activeExport.mode !== "jpeg" || activeExport.cancelled) {
+        return sendJson(res, 400, { error: "Tidak ada sesi export JPEG aktif." });
+      }
+      const session = activeExport;
       const raw = await readRawBody(req, 120 * 1024 * 1024);
-      const stdin = activeExport.proc.stdin;
+      if (session.cancelled || activeExport !== session || !session.proc?.stdin) {
+        return sendJson(res, 409, { error: "Export dibatalkan." });
+      }
+      const stdin = session.proc.stdin;
       const waitDrain = () => new Promise((resolve) => {
         const done = () => {
           stdin.removeListener("drain", done);
@@ -1509,8 +1593,11 @@ const server = http.createServer(async (req, res) => {
         if (frameLen <= 0 || pos + frameLen > raw.length) break;
         const slice = raw.subarray(pos, pos + frameLen);
         pos += frameLen;
-        if (activeExport.exited || stdin.destroyed || stdin.writableEnded) {
-          throw new Error(activeExport.exitError || `FFmpeg berhenti mendadak: ${activeExport.getStderr().slice(-300)}`);
+        if (session.cancelled || activeExport !== session) {
+          return sendJson(res, 409, { error: "Export dibatalkan." });
+        }
+        if (session.exited || stdin.destroyed || stdin.writableEnded) {
+          throw new Error(session.exitError || `FFmpeg berhenti mendadak: ${session.getStderr().slice(-300)}`);
         }
         if (!stdin.write(slice)) {
           await waitDrain();
@@ -1523,10 +1610,21 @@ const server = http.createServer(async (req, res) => {
     if (pathname === "/api/export/finish" && req.method === "POST") {
       if (!activeExport || activeExport.mode !== "jpeg") return sendJson(res, 400, { error: "Tidak ada sesi export JPEG aktif." });
       const session = activeExport;
-      activeExport = null;
-      session.proc.stdin.end();
-      const result = await session.donePromise;
-      return sendJson(res, 200, result);
+      try {
+        if (session.proc?.stdin && !session.proc.stdin.destroyed && !session.proc.stdin.writableEnded) {
+          session.proc.stdin.end();
+        }
+        const result = await session.donePromise;
+        if (activeExport === session) activeExport = null;
+        return sendJson(res, 200, result);
+      } catch (err) {
+        if (activeExport === session) activeExport = null;
+        await cleanupExportSession(session, { removePartialOutput: true });
+        if (session.cancelled) {
+          return sendJson(res, 409, { error: "Export dibatalkan." });
+        }
+        throw err;
+      }
     }
 
     if (pathname === "/api/export/cancel" && req.method === "POST") {
@@ -1541,10 +1639,10 @@ const server = http.createServer(async (req, res) => {
     if (pathname.startsWith("/folder-file/")) {
       const safeName = path.basename(decodeURIComponent(pathname.slice("/folder-file/".length)));
       const filePath = path.join(config.panelsFolder, safeName);
-      if (fs.existsSync(filePath)) {
+      if (isSafeFileName(safeName) && isRegularFile(filePath)) {
         const ext = path.extname(filePath).toLowerCase();
         res.writeHead(200, { "Content-Type": MIME_TYPES[ext] || "application/octet-stream" });
-        return fs.createReadStream(filePath).pipe(res);
+        return pipeFileStream(fs.createReadStream(filePath), res);
       }
       res.writeHead(404);
       return res.end("Not found");
@@ -1554,13 +1652,13 @@ const server = http.createServer(async (req, res) => {
     if (pathname.startsWith("/hd-cache/")) {
       const safeName = path.basename(decodeURIComponent(pathname.slice("/hd-cache/".length)));
       const filePath = path.join(HD_CACHE_DIR, safeName);
-      if (fs.existsSync(filePath)) {
+      if (isSafeFileName(safeName) && isRegularFile(filePath)) {
         const ext = path.extname(filePath).toLowerCase();
         res.writeHead(200, {
           "Content-Type": MIME_TYPES[ext] || "image/png",
           "Cache-Control": "public, max-age=86400"
         });
-        return fs.createReadStream(filePath).pipe(res);
+        return pipeFileStream(fs.createReadStream(filePath), res);
       }
       res.writeHead(404);
       return res.end("Not found");
@@ -1570,7 +1668,7 @@ const server = http.createServer(async (req, res) => {
     if (pathname.startsWith("/media/")) {
       const safeName = path.basename(decodeURIComponent(pathname.slice("/media/".length)));
       const filePath = path.join(MEDIA_DIR, safeName);
-      if (fs.existsSync(filePath)) {
+      if (isSafeFileName(safeName) && isRegularFile(filePath)) {
         const ext = path.extname(filePath).toLowerCase();
         return streamFileWithRange(req, res, filePath, MIME_TYPES[ext] || "application/octet-stream");
       }
@@ -1581,10 +1679,10 @@ const server = http.createServer(async (req, res) => {
     if (pathname.startsWith("/fonts/")) {
       const safeName = path.basename(decodeURIComponent(pathname.slice("/fonts/".length)));
       const filePath = path.join(FONTS_DIR, safeName);
-      if (fs.existsSync(filePath)) {
+      if (isSafeFileName(safeName) && isRegularFile(filePath)) {
         const ext = path.extname(filePath).toLowerCase();
         res.writeHead(200, { "Content-Type": MIME_TYPES[ext] || "application/octet-stream" });
-        return fs.createReadStream(filePath).pipe(res);
+        return pipeFileStream(fs.createReadStream(filePath), res);
       }
       res.writeHead(404);
       return res.end("Not found");
@@ -1594,27 +1692,31 @@ const server = http.createServer(async (req, res) => {
     const relPath = pathname === "/" ? "index.html" : pathname.replace(/^\/+/, "");
     const safeFile = path.normalize(relPath).replace(/^(\.\.(\/|\\|$))+/, "");
     const fullPath = path.join(PUBLIC_DIR, safeFile);
-    if (fs.existsSync(fullPath) && fs.statSync(fullPath).isFile()) {
+    if (isRegularFile(fullPath)) {
       const ext = path.extname(fullPath).toLowerCase();
       res.writeHead(200, {
         "Content-Type": MIME_TYPES[ext] || "application/octet-stream",
         "Cache-Control": ext === ".ico" ? "public, max-age=86400" : "no-store, no-cache, must-revalidate"
       });
-      return fs.createReadStream(fullPath).pipe(res);
+      return pipeFileStream(fs.createReadStream(fullPath), res);
     }
 
     res.writeHead(404);
     res.end("Not Found");
   } catch (err) {
     console.error("[ERROR]", err.message);
-    sendJson(res, 500, { error: err.message || "Terjadi kesalahan di server." });
+    if (!res.headersSent) {
+      sendJson(res, 500, { error: err.message || "Terjadi kesalahan di server." });
+    } else {
+      try { res.end(); } catch (_) {}
+    }
   }
 });
 
 server.requestTimeout = 0;
 server.headersTimeout = 0;
 server.listen(PORT, "127.0.0.1", () => {
-  console.log(`\n  Yora Studio v5.5.3 aktif di: http://localhost:${PORT}`);
+  console.log(`\n  Yora Studio v5.5.5 aktif di: http://localhost:${PORT}`);
   console.log("  Primary Export     : WebCodecs GPU (VideoEncoder H.264 Annex-B -> FFmpeg -c:v copy)");
   console.log(`  Fallback Encoder   : ${MASTER_ENCODER.label} [${MASTER_ENCODER.codec}]`);
   console.log(`  Probe Encoder      : ${ENCODER_PROBE_RESULTS.map(p => `${p.codec}=${p.ok ? "OK" : "SKIP"}`).join(", ")}`);
