@@ -797,7 +797,7 @@ async function enhancePanelHd(item, btnEl = null, silent = false) {
   const key = normalizeAssetKey(item.url);
   if (btnEl) {
     btnEl.disabled = true;
-    btnEl.textContent = "⏳";
+    btnEl.textContent = "...";
   }
   try {
     const res = await fetch("/api/upscale/panel", {
@@ -849,6 +849,15 @@ let lastVideoSig = "";
 let lastFontSig = "";
 let isExporting = false;
 
+function syncHdMapFromItems(items) {
+  for (const it of (items || [])) {
+    const key = normalizeAssetKey(it.url);
+    if (!key) continue;
+    if (it.hdUrl) hdPanelMap.set(key, it.hdUrl);
+    else hdPanelMap.delete(key);
+  }
+}
+
 async function refreshWorkspace(silent = false) {
   try {
     const res = await fetch("/api/workspace");
@@ -858,7 +867,8 @@ async function refreshWorkspace(silent = false) {
       folderPathInput.value = data.panelsFolder || "";
     }
     const allImgs = [...(data.folderImages || []), ...(data.media?.images || [])];
-    const folderSig = allImgs.map(i => i.url).join("|");
+    syncHdMapFromItems(allImgs);
+    const folderSig = allImgs.map(i => `${i.url}#${i.hdUrl || ""}`).join("|");
     if (!silent || folderSig !== lastFolderSig) {
       const prevScroll = folderGrid.scrollTop;
       lastFolderSig = folderSig;
@@ -933,6 +943,7 @@ function syncFolderUsedBadges() {
 
 function renderFolderGrid(items) {
   latestFolderItems = items.slice();
+  syncHdMapFromItems(items);
   folderGrid.innerHTML = "";
   if (items.length === 0) {
     folderGrid.innerHTML = `<p class="empty-hint" style="grid-column:1/-1">Folder masih kosong. Crop panel di Yora Manga Reader lalu buka ikon pengaturan untuk Refresh.</p>`;
@@ -1263,7 +1274,7 @@ addImageTrackBtn.addEventListener("click", () => {
 
 function addImageClip(item) {
   const key = normalizeAssetKey(item.url);
-  const useUrl = hdPanelMap.get(key) || item.url;
+  const useUrl = item.hdUrl || hdPanelMap.get(key) || item.url;
   preloadImage(useUrl, item.name);
   const baseClips = project.imageClips.filter(c => (c.trackIndex ?? 0) === 0);
   const lastEnd = baseClips.reduce((m, c) => Math.max(m, c.start + c.duration), 0);

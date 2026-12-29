@@ -143,21 +143,53 @@ function openFolderInOS(dirPath) {
   else exec(`xdg-open "${dirPath}"`);
 }
 
+function getHdCacheFileSet() {
+  try {
+    return new Set(fs.readdirSync(HD_CACHE_DIR).filter(f => /\.png$/i.test(f)));
+  } catch (_) {
+    return new Set();
+  }
+}
+
+function findExistingHdUrl(sourcePath, hdSet = null) {
+  try {
+    if (!isRegularFile(sourcePath)) return null;
+    const set = hdSet || getHdCacheFileSet();
+    if (set.size === 0) return null;
+    const st = fs.statSync(sourcePath);
+    const base = path.parse(sourcePath).name.replace(/[^a-zA-Z0-9_-]+/g, "_").slice(0, 64);
+    const mtimeRounded = Math.round(st.mtimeMs);
+    for (const eng of ["waifu2x", "realcugan"]) {
+      const cacheFile = `${base}_${mtimeRounded}_${st.size}_${eng}_s2_n1.png`;
+      if (!set.has(cacheFile)) continue;
+      const outPath = path.join(HD_CACHE_DIR, cacheFile);
+      if (isRegularFile(outPath) && fs.statSync(outPath).size > 0) {
+        return `/hd-cache/${encodeURIComponent(cacheFile)}`;
+      }
+    }
+  } catch (_) {}
+  return null;
+}
+
 function listImagesInFolder(dirPath) {
   if (!dirPath || !fs.existsSync(dirPath)) return [];
+  const hdSet = getHdCacheFileSet();
   return fs.readdirSync(dirPath)
     .filter(f => /\.(png|jpe?g|webp|gif)$/i.test(f))
     .map(name => {
+      const fullPath = path.join(dirPath, name);
       let mtimeMs = 0;
-      try { mtimeMs = fs.statSync(path.join(dirPath, name)).mtimeMs; } catch (_) {}
+      try { mtimeMs = fs.statSync(fullPath).mtimeMs; } catch (_) {}
+      const hdUrl = findExistingHdUrl(fullPath, hdSet);
       return {
         name,
         mtimeMs,
-        url: `/folder-file/${encodeURIComponent(name)}?t=${mtimeMs}`
+        url: `/folder-file/${encodeURIComponent(name)}?t=${mtimeMs}`,
+        hdUrl
       };
     })
     .sort((a, b) => (b.mtimeMs - a.mtimeMs) || a.name.localeCompare(b.name, undefined, { numeric: true }))
-    .map(({ name, url }) => ({ name, url }));
+    .map(({ name, url, hdUrl }) => (hdUrl ? { name, url, hdUrl } : { name, url }));
 }
 
 function listCustomFonts() {
@@ -173,12 +205,16 @@ function listCustomFonts() {
 function listMediaFiles() {
   const files = fs.readdirSync(MEDIA_DIR)
     .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  const hdSet = getHdCacheFileSet();
   const images = [];
   const audios = [];
   const videos = [];
   for (const name of files) {
     if (/\.(png|jpe?g|webp|gif)$/i.test(name)) {
-      images.push({ name, url: `/media/${encodeURIComponent(name)}` });
+      const hdUrl = findExistingHdUrl(path.join(MEDIA_DIR, name), hdSet);
+      const item = { name, url: `/media/${encodeURIComponent(name)}` };
+      if (hdUrl) item.hdUrl = hdUrl;
+      images.push(item);
     } else if (/\.(mp3|wav|ogg|m4a)$/i.test(name)) {
       audios.push({ name, url: `/media/${encodeURIComponent(name)}` });
     } else if (/\.(mp4|webm|mov|mkv|m4v|avi)$/i.test(name)) {
@@ -1716,7 +1752,7 @@ const server = http.createServer(async (req, res) => {
 server.requestTimeout = 0;
 server.headersTimeout = 0;
 server.listen(PORT, "127.0.0.1", () => {
-  console.log(`\n  Yora Studio v5.5.5 aktif di: http://localhost:${PORT}`);
+  console.log(`\n  Yora Studio v5.5.6 aktif di: http://localhost:${PORT}`);
   console.log("  Primary Export     : WebCodecs GPU (VideoEncoder H.264 Annex-B -> FFmpeg -c:v copy)");
   console.log(`  Fallback Encoder   : ${MASTER_ENCODER.label} [${MASTER_ENCODER.codec}]`);
   console.log(`  Probe Encoder      : ${ENCODER_PROBE_RESULTS.map(p => `${p.codec}=${p.ok ? "OK" : "SKIP"}`).join(", ")}`);
