@@ -555,6 +555,26 @@ function preloadImage(url, fallbackName = "") {
 }
 window.preloadImage = preloadImage;
 
+const HD_NOISE_KEY = "yora_hd_noise_level";
+const hdNoiseSelect = document.getElementById("hdNoiseSelect");
+let hdNoiseLevel = (() => {
+  const rawStr = localStorage.getItem(HD_NOISE_KEY);
+  if (rawStr === null || rawStr === "") return 1;
+  const raw = Number(rawStr);
+  return Number.isFinite(raw) && raw >= -1 && raw <= 3 ? Math.round(raw) : 1;
+})();
+if (hdNoiseSelect) {
+  hdNoiseSelect.value = String(hdNoiseLevel);
+  hdNoiseSelect.addEventListener("change", () => {
+    const raw = Number(hdNoiseSelect.value);
+    hdNoiseLevel = Number.isFinite(raw) ? Math.max(-1, Math.min(3, Math.round(raw))) : 1;
+    localStorage.setItem(HD_NOISE_KEY, String(hdNoiseLevel));
+    const labels = { "-1": "Off (-1)", "0": "Minimal (0)", "1": "Low (1)", "2": "High (2)", "3": "Highest (3)" };
+    showToast(`Noise Waifu2x diset ke ${labels[String(hdNoiseLevel)] || hdNoiseLevel}`, false, 1500);
+    refreshWorkspace(false);
+  });
+}
+
 const VIDEO_EXT_RE = /\.(mp4|webm|mov|mkv|m4v|avi)$/i;
 const hdPanelMap = new Map(); // assetKey -> hdUrl
 let latestFolderItems = [];
@@ -803,7 +823,7 @@ async function enhancePanelHd(item, btnEl = null, silent = false) {
     const res = await fetch("/api/upscale/panel", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ url: item.url, name: item.name, scale: 2, noise: 1 })
+      body: JSON.stringify({ url: item.url, name: item.name, scale: 2, noise: hdNoiseLevel })
     });
     const data = await res.json();
     if (!res.ok) {
@@ -860,7 +880,7 @@ function syncHdMapFromItems(items) {
 
 async function refreshWorkspace(silent = false) {
   try {
-    const res = await fetch("/api/workspace");
+    const res = await fetch(`/api/workspace?noise=${encodeURIComponent(hdNoiseLevel)}`);
     if (!res.ok) return;
     const data = await res.json();
     if (!silent || document.activeElement !== folderPathInput) {
@@ -971,12 +991,12 @@ function renderFolderGrid(items) {
         const res = await fetch("/api/delete-panel", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ url: item.url, name: item.name })
+          body: JSON.stringify({ url: item.url, name: item.name, noise: hdNoiseLevel })
         });
         const data = await res.json();
         if (!res.ok) return showToast(data.error || "Gagal hapus file", true);
         const allImgs = [...(data.folderImages || []), ...(data.media?.images || [])];
-        lastFolderSig = allImgs.map(i => i.url).join("|");
+        lastFolderSig = allImgs.map(i => `${i.url}#${i.hdUrl || ""}`).join("|");
         renderFolderGrid(allImgs);
         showToast(`${item.name} dihapus`, false, 1100);
       } catch (_) {
@@ -1084,7 +1104,7 @@ setFolderBtn.addEventListener("click", async () => {
   const res = await fetch("/api/set-folder", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ path: folderPathInput.value })
+    body: JSON.stringify({ path: folderPathInput.value, noise: hdNoiseLevel })
   });
   const data = await res.json();
   if (!res.ok) return showToast(data.error, true);

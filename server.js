@@ -143,6 +143,12 @@ function openFolderInOS(dirPath) {
   else exec(`xdg-open "${dirPath}"`);
 }
 
+function parseHdNoise(val) {
+  if (val === null || val === undefined || val === "") return 1;
+  const raw = Number(val);
+  return Number.isFinite(raw) ? Math.max(-1, Math.min(3, Math.round(raw))) : 1;
+}
+
 function getHdCacheFileSet() {
   try {
     return new Set(fs.readdirSync(HD_CACHE_DIR).filter(f => /\.png$/i.test(f)));
@@ -151,16 +157,17 @@ function getHdCacheFileSet() {
   }
 }
 
-function findExistingHdUrl(sourcePath, hdSet = null) {
+function findExistingHdUrl(sourcePath, hdSet = null, noise = 1) {
   try {
     if (!isRegularFile(sourcePath)) return null;
     const set = hdSet || getHdCacheFileSet();
     if (set.size === 0) return null;
+    const n = parseHdNoise(noise);
     const st = fs.statSync(sourcePath);
     const base = path.parse(sourcePath).name.replace(/[^a-zA-Z0-9_-]+/g, "_").slice(0, 64);
     const mtimeRounded = Math.round(st.mtimeMs);
     for (const eng of ["waifu2x", "realcugan"]) {
-      const cacheFile = `${base}_${mtimeRounded}_${st.size}_${eng}_s2_n1.png`;
+      const cacheFile = `${base}_${mtimeRounded}_${st.size}_${eng}_s2_n${n}.png`;
       if (!set.has(cacheFile)) continue;
       const outPath = path.join(HD_CACHE_DIR, cacheFile);
       if (isRegularFile(outPath) && fs.statSync(outPath).size > 0) {
@@ -171,7 +178,7 @@ function findExistingHdUrl(sourcePath, hdSet = null) {
   return null;
 }
 
-function listImagesInFolder(dirPath) {
+function listImagesInFolder(dirPath, noise = 1) {
   if (!dirPath || !fs.existsSync(dirPath)) return [];
   const hdSet = getHdCacheFileSet();
   return fs.readdirSync(dirPath)
@@ -180,7 +187,7 @@ function listImagesInFolder(dirPath) {
       const fullPath = path.join(dirPath, name);
       let mtimeMs = 0;
       try { mtimeMs = fs.statSync(fullPath).mtimeMs; } catch (_) {}
-      const hdUrl = findExistingHdUrl(fullPath, hdSet);
+      const hdUrl = findExistingHdUrl(fullPath, hdSet, noise);
       return {
         name,
         mtimeMs,
@@ -202,7 +209,7 @@ function listCustomFonts() {
     }));
 }
 
-function listMediaFiles() {
+function listMediaFiles(noise = 1) {
   const files = fs.readdirSync(MEDIA_DIR)
     .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
   const hdSet = getHdCacheFileSet();
@@ -211,7 +218,7 @@ function listMediaFiles() {
   const videos = [];
   for (const name of files) {
     if (/\.(png|jpe?g|webp|gif)$/i.test(name)) {
-      const hdUrl = findExistingHdUrl(path.join(MEDIA_DIR, name), hdSet);
+      const hdUrl = findExistingHdUrl(path.join(MEDIA_DIR, name), hdSet, noise);
       const item = { name, url: `/media/${encodeURIComponent(name)}` };
       if (hdUrl) item.hdUrl = hdUrl;
       images.push(item);
@@ -964,10 +971,11 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (pathname === "/api/workspace" && req.method === "GET") {
+      const noise = parseHdNoise(reqUrl.searchParams.get("noise"));
       return sendJson(res, 200, {
         panelsFolder: config.panelsFolder,
-        folderImages: listImagesInFolder(config.panelsFolder),
-        media: listMediaFiles(),
+        folderImages: listImagesInFolder(config.panelsFolder, noise),
+        media: listMediaFiles(noise),
         fonts: listCustomFonts(),
         exportsFolder: EXPORTS_DIR,
         fontsFolder: FONTS_DIR
@@ -1002,10 +1010,11 @@ const server = http.createServer(async (req, res) => {
       if (isRegularFile(fullPath)) {
         fs.unlinkSync(fullPath);
       }
+      const noise = parseHdNoise(body.noise);
       return sendJson(res, 200, {
         ok: true,
-        folderImages: listImagesInFolder(config.panelsFolder),
-        media: listMediaFiles()
+        folderImages: listImagesInFolder(config.panelsFolder, noise),
+        media: listMediaFiles(noise)
       });
     }
 
@@ -1019,9 +1028,10 @@ const server = http.createServer(async (req, res) => {
       config.panelsFolder = nextPath;
       saveConfig(config);
       attachFolderWatcher(config.panelsFolder);
+      const noise = parseHdNoise(body.noise);
       return sendJson(res, 200, {
         panelsFolder: config.panelsFolder,
-        folderImages: listImagesInFolder(config.panelsFolder)
+        folderImages: listImagesInFolder(config.panelsFolder, noise)
       });
     }
 
@@ -1189,8 +1199,7 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 400, { error: "File gambar panel tidak ditemukan." });
       }
       const scale = Number(body.scale) === 4 ? 4 : 2;
-      const noiseRaw = Number(body.noise ?? 1);
-      const noise = Math.max(-1, Math.min(3, Number.isFinite(noiseRaw) ? Math.round(noiseRaw) : 1));
+      const noise = parseHdNoise(body.noise);
       const cacheFile = getHdCacheFileName(srcPath, info.engine, scale, noise);
       const outPath = path.join(HD_CACHE_DIR, cacheFile);
       if (isRegularFile(outPath) && fs.statSync(outPath).size > 0) {
@@ -1752,7 +1761,7 @@ const server = http.createServer(async (req, res) => {
 server.requestTimeout = 0;
 server.headersTimeout = 0;
 server.listen(PORT, "127.0.0.1", () => {
-  console.log(`\n  Yora Studio v5.5.6 aktif di: http://localhost:${PORT}`);
+  console.log(`\n  Yora Studio v5.5.7 aktif di: http://localhost:${PORT}`);
   console.log("  Primary Export     : WebCodecs GPU (VideoEncoder H.264 Annex-B -> FFmpeg -c:v copy)");
   console.log(`  Fallback Encoder   : ${MASTER_ENCODER.label} [${MASTER_ENCODER.codec}]`);
   console.log(`  Probe Encoder      : ${ENCODER_PROBE_RESULTS.map(p => `${p.codec}=${p.ok ? "OK" : "SKIP"}`).join(", ")}`);
