@@ -1,4 +1,4 @@
-// Yora Studio v5.7.0 — Timeline, Live Preview, Web Audio Sync & FFmpeg Export
+// Yora Studio v5.7.1 — Timeline, Live Preview, Web Audio Sync & FFmpeg Export
 function escapeHtml(str) {
   return String(str ?? "")
     .replace(/&/g, "&amp;")
@@ -404,6 +404,7 @@ function isTrackMuted(kind, trackIndex) {
 }
 
 function toggleTrackMute(kind, trackIndex) {
+  pushUndo();
   if (!project.mutedTracks || typeof project.mutedTracks !== "object") {
     project.mutedTracks = { image: {}, audio: {} };
   }
@@ -912,7 +913,12 @@ async function enhancePanelHd(item, btnEl = null, silent = false) {
         upgraded++;
       }
     }
-    if (upgraded > 0) { renderPreview(); syncFolderUsedBadges(); }
+    if (upgraded > 0) {
+      renderPreview();
+      syncFolderUsedBadges();
+      scheduleAutoSave();
+      lastFolderSig = latestFolderItems.map(i => `${i.url}#${hdPanelMap.get(normalizeAssetKey(i.url)) || i.hdUrl || ""}`).join("|");
+    }
     if (btnEl) {
       btnEl.classList.add("is-hd");
       btnEl.innerHTML = `${UI_ICONS.sparkle}<span>HD</span>`;
@@ -940,11 +946,16 @@ let lastFontSig = "";
 let isExporting = false;
 
 function syncHdMapFromItems(items) {
+  const presentKeys = new Set();
   for (const it of (items || [])) {
     const key = normalizeAssetKey(it.url);
     if (!key) continue;
+    presentKeys.add(key);
     if (it.hdUrl) hdPanelMap.set(key, it.hdUrl);
     else hdPanelMap.delete(key);
+  }
+  for (const existingKey of Array.from(hdPanelMap.keys())) {
+    if (!presentKeys.has(existingKey)) hdPanelMap.delete(existingKey);
   }
 }
 
@@ -3308,11 +3319,13 @@ function renderTimeline() {
     if (!useMinSec) {
       return Number.isInteger(sec) ? `${sec}s` : `${sec.toFixed(1)}s`;
     }
-    const whole = Math.floor(sec + 1e-6);
-    const h = Math.floor(whole / 3600);
-    const m = Math.floor((whole % 3600) / 60);
-    const s = whole % 60;
-    const ms = `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+    const hasFrac = Math.abs(sec - Math.round(sec)) > 0.01;
+    const baseSec = Math.floor(sec + 1e-6);
+    const h = Math.floor(baseSec / 3600);
+    const m = Math.floor((baseSec % 3600) / 60);
+    const s = baseSec % 60;
+    const frac = hasFrac ? `.${Math.round((sec - baseSec) * 10)}` : "";
+    const ms = `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}${frac}`;
     return h > 0 ? `${h}:${ms}` : ms;
   };
   const rulerFrag = document.createDocumentFragment();
@@ -4213,6 +4226,78 @@ if (tlFitBtn) {
 
 // --- Live Preview, Direct Drag/Scale & Smart Boundary Guides ---
 let previewGuides = { vLines: [], hLines: [] };
+let memberGuides = { vLines: [], hLines: [] };
+
+function clampAndSnapMemberOverlay(cfg, rawCx, rawCy, W, H, disableSnap = false) {
+  const s = W <= H ? (W / 1080) : Math.min(W / 1080, H / 1920);
+  const margin = 38 * s; // 38px breathing margin di skala 1080x1920
+  const b = window.YoraOutroEngine.getShortsOverlayBounds(cfg, W, H);
+  const halfW = b.w / 2;
+  const halfH = b.h / 2;
+  const tol = 18 * s;
+  const vLines = [];
+  const hLines = [];
+
+  let cx = rawCx;
+  let cy = rawCy;
+
+  // Horizontal X: bila pita full-width selebar layar, kunci di tengah agar tidak keluar frame
+  const isFullW = b.w >= W - margin * 2 - 2;
+  if (isFullW) {
+    cx = W / 2;
+  } else {
+    if (!disableSnap) {
+      const xSnaps = [
+        { target: W / 2, guide: W / 2 },
+        { target: margin + halfW, guide: margin },
+        { target: W - margin - halfW, guide: W - margin }
+      ];
+      if (W < H) {
+        xSnaps.push({ target: W * 0.85 - halfW, guide: W * 0.85 });
+      }
+      let best = null;
+      for (const sn of xSnaps) {
+        const d = Math.abs(cx - sn.target);
+        if (d <= tol && (!best || d < best.d)) best = { d, ...sn };
+      }
+      if (best) {
+        cx = best.target;
+        vLines.push(best.guide);
+      }
+    }
+    cx = Math.max(margin + halfW, Math.min(W - margin - halfW, cx));
+  }
+
+  // Vertical Y: selalu jaga jarak tepi atas & bawah + snap tengah / margin / Shorts Safe Zone
+  if (!disableSnap) {
+    const ySnaps = [
+      { target: H / 2, guide: H / 2 },
+      { target: margin + halfH, guide: margin },
+      { target: H - margin - halfH, guide: H - margin }
+    ];
+    if (W < H) {
+      ySnaps.push({ target: H * 0.08 + halfH, guide: H * 0.08 });
+      ySnaps.push({ target: H * 0.80 - halfH, guide: H * 0.80 });
+    }
+    let best = null;
+    for (const sn of ySnaps) {
+      const d = Math.abs(cy - sn.target);
+      if (d <= tol && (!best || d < best.d)) best = { d, ...sn };
+    }
+    if (best) {
+      cy = best.target;
+      hLines.push(best.guide);
+    }
+  }
+  cy = Math.max(margin + halfH, Math.min(H - margin - halfH, cy));
+
+  return {
+    xPct: Number(((cx / W) * 100).toFixed(2)),
+    yPct: Number(((cy / H) * 100).toFixed(2)),
+    vLines,
+    hLines
+  };
+}
 
 function getSelectedImageBox() {
   if (!selected || selected.type !== "image") return null;
@@ -4349,6 +4434,23 @@ function drawPreviewOverlay() {
       ovCtx.strokeRect(toX(b.x) - 3, toY(b.y) - 3, b.w * m.scaleX + 6, b.h * m.scaleY + 6);
       ovCtx.restore();
     }
+  }
+
+  // Garis bantu snap magnetik Member Overlay (#62C4F5)
+  if (memberGuides.vLines.length > 0 || memberGuides.hLines.length > 0) {
+    ovCtx.save();
+    ovCtx.strokeStyle = "#62C4F5";
+    ovCtx.lineWidth = 1.4;
+    ovCtx.setLineDash([5, 4]);
+    for (const vx of memberGuides.vLines) {
+      const px = toX(vx);
+      ovCtx.beginPath(); ovCtx.moveTo(px, m.offY); ovCtx.lineTo(px, m.offY + m.cvH); ovCtx.stroke();
+    }
+    for (const hy of memberGuides.hLines) {
+      const py = toY(hy);
+      ovCtx.beginPath(); ovCtx.moveTo(m.offX, py); ovCtx.lineTo(m.offX + m.cvW, py); ovCtx.stroke();
+    }
+    ovCtx.restore();
   }
 
   // Garis bantu snap magnetik (tengah & 4 pinggir batas layar)
@@ -4650,17 +4752,20 @@ previewOverlay.addEventListener("mousedown", e => {
         const qYV = document.getElementById("outroQuickYVal");
         const onMove = mv => {
           const cur = clientToCanvasCoords(mv);
-          const nx = Math.max(0, Math.min(100, Number((origX + ((cur.x - startPt.x) / project.width) * 100).toFixed(1))));
-          const ny = Math.max(0, Math.min(100, Number((origY + ((cur.y - startPt.y) / project.height) * 100).toFixed(1))));
-          mc.outroConfig.shortsX = nx;
-          mc.outroConfig.shortsY = ny;
-          if (qX) qX.value = nx;
-          if (qXV) qXV.textContent = `${nx}%`;
-          if (qY) qY.value = ny;
-          if (qYV) qYV.textContent = `${ny}%`;
+          const rawCx = (origX / 100) * project.width + (cur.x - startPt.x);
+          const rawCy = (origY / 100) * project.height + (cur.y - startPt.y);
+          const res = clampAndSnapMemberOverlay(mc.outroConfig, rawCx, rawCy, project.width, project.height, Boolean(mv.altKey));
+          mc.outroConfig.shortsX = res.xPct;
+          mc.outroConfig.shortsY = res.yPct;
+          memberGuides = { vLines: res.vLines, hLines: res.hLines };
+          if (qX) qX.value = res.xPct;
+          if (qXV) qXV.textContent = `${Math.round(res.xPct * 10) / 10}%`;
+          if (qY) qY.value = res.yPct;
+          if (qYV) qYV.textContent = `${Math.round(res.yPct * 10) / 10}%`;
           renderPreview();
         };
         const onUp = () => {
+          memberGuides = { vLines: [], hLines: [] };
           window.removeEventListener("mousemove", onMove);
           window.removeEventListener("mouseup", onUp);
           if (captureSnapshot() !== beforeDrag) pushUndo(beforeDrag);
@@ -6126,7 +6231,10 @@ function scheduleAutoSave() {
 ["input", "change", "mouseup", "drop", "keyup"].forEach(ev => {
   document.addEventListener(ev, scheduleAutoSave, { passive: true, capture: true });
 });
-window.addEventListener("beforeunload", () => saveProjectState(true, false, false, true));
+window.addEventListener("beforeunload", () => {
+  try { if (folderEventSource) { folderEventSource.close(); folderEventSource = null; } } catch (_) {}
+  saveProjectState(true, false, false, true);
+});
 
 
 // --- Watermark Channel (Font manga_temple) ---
@@ -6145,10 +6253,13 @@ function syncWatermarkBtn() {
   const wmCount = project.imageClips.filter(isWatermarkClip).length;
   const enabled = wmCount > 0 || Boolean(project.watermark?.enabled);
   watermarkBtn.classList.toggle("active-toggle", enabled);
-  const label = wmCount > 0 ? `Watermark: TL (${wmCount})` : (enabled ? "Watermark: ON" : "Watermark");
+  const titleText = wmCount > 0
+    ? `Watermark aktif di Timeline (${wmCount} klip) — klik untuk atur atau tambah lagi`
+    : (enabled ? "Watermark global aktif — klik untuk atur" : "Atur Watermark channel & masukkan ke Timeline");
+  watermarkBtn.title = titleText;
   const lbl = watermarkBtn.querySelector("span");
-  if (lbl) lbl.textContent = label;
-  else watermarkBtn.textContent = label;
+  if (lbl) lbl.textContent = wmCount > 0 ? `WM (${wmCount})` : (enabled ? "WM ●" : "WM");
+  else watermarkBtn.textContent = wmCount > 0 ? `WM (${wmCount})` : "WM";
   const hint = document.getElementById("wmTimelineHint");
   if (hint) hint.hidden = wmCount === 0;
 }
@@ -6604,17 +6715,18 @@ function pulseAutoSyncStatus(labelPrefix = "Tersinkron") {
   }
 }
 
+let folderEventSource = null;
 (function initFolderWatcherSSE() {
   if (typeof EventSource === "undefined") return;
   try {
-    const es = new EventSource("/api/folder-events");
-    es.addEventListener("folder-changed", () => {
+    folderEventSource = new EventSource("/api/folder-events");
+    folderEventSource.addEventListener("folder-changed", () => {
       if (!isPlaying && !isExporting) {
         refreshWorkspace(true);
         pulseAutoSyncStatus("Update baru");
       }
     });
-    es.onerror = () => {};
+    folderEventSource.onerror = () => {};
   } catch (_) {}
 })();
 
@@ -6739,6 +6851,7 @@ window.addEventListener("focus", () => {
 const shutdownServerBtn = document.getElementById("shutdownServerBtn");
 if (shutdownServerBtn) {
   shutdownServerBtn.addEventListener("click", async () => {
+    try { if (folderEventSource) { folderEventSource.close(); folderEventSource = null; } } catch (_) {}
     try { saveProjectState(true, true); } catch (_) {}
     try { await fetch("/api/shutdown", { method: "POST" }); } catch (_) {}
     document.body.innerHTML = `<div style="height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;background:#0b0d12;color:#eef0f4;font-family:sans-serif;text-align:center;padding:24px"><div style="font-size:32px">⏻</div><h2 style="font-size:18px;font-weight:700">Yora Studio dimatikan dengan aman</h2><p style="font-size:13px;color:#8b93a6">Proyek terakhir sudah disimpan. Kamu boleh menutup jendela ini.</p></div>`;
@@ -7418,6 +7531,8 @@ if (shutdownServerBtn) {
     if (shortBox) shortBox.hidden = !isShort;
 
     if (isShort) {
+      const animSel = document.getElementById("outroQuickShortsAnim");
+      if (animSel) animSel.value = cfg.shortsAnim || "fade-slide";
       document.getElementById("outroQuickXSlider").value = cfg.shortsX;
       document.getElementById("outroQuickXVal").textContent = `${Math.round(cfg.shortsX * 10) / 10}%`;
       document.getElementById("outroQuickYSlider").value = cfg.shortsY;
@@ -7445,6 +7560,17 @@ if (shutdownServerBtn) {
     if (durRo) durRo.value = Number(clip.duration || 0).toFixed(1);
   }
   window.syncOutroInspectorUI = syncOutroInspectorUI;
+
+  document.getElementById("outroQuickShortsAnim")?.addEventListener("change", e => {
+    const clip = getSelectedClip();
+    if (!clip || clip.mediaType !== "member_overlay") return;
+    pushUndo();
+    clip.outroConfig.shortsAnim = e.target.value;
+    clip.duration = Math.max(0.5, Number(engine.getEffectiveDuration(clip.outroConfig, project.globalMembers).toFixed(2)));
+    syncOutroInspectorUI(clip);
+    renderTimeline();
+    renderPreview();
+  });
 
   document.getElementById("outroQuickStyleSelect")?.addEventListener("change", e => {
     const clip = getSelectedClip();
@@ -7678,6 +7804,7 @@ if (shutdownServerBtn) {
       previewCv.width = 540;
       previewCv.height = 960;
       setChipGroupActive("outroShortsStyleChips", "sstyle", c.shortsStyle);
+      setChipGroupActive("omShortsAnimChips", "sanim", c.shortsAnim || "fade-slide");
       document.getElementById("omOptTicker").hidden = c.shortsStyle !== "ticker";
       document.getElementById("omOptSlot").hidden = c.shortsStyle !== "slot";
       document.getElementById("omOptFloating").hidden = c.shortsStyle !== "floating";
@@ -7835,12 +7962,15 @@ if (shutdownServerBtn) {
         const origY = draftConfig.shortsY;
         previewCv.classList.add("is-dragging");
         const onMove = mv => {
-          draftConfig.shortsX = Math.max(0, Math.min(100, Number((origX + (((mv.clientX - startX) * sx) / previewCv.width) * 100).toFixed(1))));
-          draftConfig.shortsY = Math.max(0, Math.min(100, Number((origY + (((mv.clientY - startY) * sy) / previewCv.height) * 100).toFixed(1))));
-          document.getElementById("omShortsX").value = draftConfig.shortsX;
-          document.getElementById("omShortsXVal").textContent = `${draftConfig.shortsX}%`;
-          document.getElementById("omShortsY").value = draftConfig.shortsY;
-          document.getElementById("omShortsYVal").textContent = `${draftConfig.shortsY}%`;
+          const rawCx = (origX / 100) * previewCv.width + (mv.clientX - startX) * sx;
+          const rawCy = (origY / 100) * previewCv.height + (mv.clientY - startY) * sy;
+          const res = clampAndSnapMemberOverlay(draftConfig, rawCx, rawCy, previewCv.width, previewCv.height, Boolean(mv.altKey));
+          draftConfig.shortsX = res.xPct;
+          draftConfig.shortsY = res.yPct;
+          document.getElementById("omShortsX").value = res.xPct;
+          document.getElementById("omShortsXVal").textContent = `${Math.round(res.xPct * 10) / 10}%`;
+          document.getElementById("omShortsY").value = res.yPct;
+          document.getElementById("omShortsYVal").textContent = `${Math.round(res.yPct * 10) / 10}%`;
           renderModalPreview();
         };
         const onUp = () => {
@@ -7981,6 +8111,7 @@ if (shutdownServerBtn) {
     document.getElementById("omOptSlot").hidden = val !== "slot";
     document.getElementById("omOptFloating").hidden = val !== "floating";
   });
+  bindChips("omShortsAnimChips", "sanim", "shortsAnim");
   bindChips("omTickerWidthChips", "twidth", "shortsTickerWidth");
   bindChips("omFloatCountChips", "fcount", "shortsFloatCount", v => Number(v));
 

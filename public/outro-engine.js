@@ -61,6 +61,7 @@
   const DEFAULT_SHORT_CONFIG = {
     mode: "short",
     shortsStyle: "ticker", // "ticker" | "slot" | "floating"
+    shortsAnim: "fade-slide", // "fade-slide" | "fade-pop" | "fade" | "none"
     shortsX: 50,
     shortsY: 70,
     shortsScale: 100,
@@ -129,6 +130,7 @@
       return {
         mode: "short",
         shortsStyle: pickEnum(src.shortsStyle, ["ticker", "slot", "floating"], d.shortsStyle),
+        shortsAnim: pickEnum(src.shortsAnim, ["fade-slide", "fade-pop", "fade", "none"], d.shortsAnim),
         shortsX: clampNum(src.shortsX, 0, 100, d.shortsX),
         shortsY: clampNum(src.shortsY, 0, 100, d.shortsY),
         shortsScale: Math.round(clampNum(src.shortsScale, 40, 150, d.shortsScale)),
@@ -372,6 +374,15 @@
     return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
   }
 
+  function easeOutBackSoft(x) {
+    const t = Math.min(1, Math.max(0, x));
+    const c1 = 1.35;
+    const c3 = c1 + 1;
+    return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+  }
+
+  const SHORTS_ANIM_DUR = 0.4;
+
   // --- Auto-Duration Engine (Rumus Asli Yora Outro Studio v1.2) ---
   function isAutoDurationActive(config) {
     if (!config) return false;
@@ -386,6 +397,7 @@
     const introText = (cfg.shortsTickerIntro || "").trim();
     const bulletChar = cfg.bullet || "";
     const speed = Math.max(40, cfg.shortsTickerSpeed);
+    const exitPad = cfg.shortsAnim === "none" ? 0 : SHORTS_ANIM_DUR;
 
     mCtx.font = getFontCss("600", 26, cfg.fontFamily);
     const introW = introText ? mCtx.measureText(introText).width : 0;
@@ -394,7 +406,7 @@
     const tDock = startBadgeX / speed;
 
     if (members.length === 0) {
-      return Math.max(4, Math.round((tDock + 1.5) * 10) / 10);
+      return Math.max(4, Math.round((tDock + 1.5 + exitPad) * 10) / 10);
     }
 
     const gapAfterBadge = 36;
@@ -402,7 +414,7 @@
     mCtx.font = getFontCss("500", 27, cfg.fontFamily);
     const bulletW = bulletChar ? (mCtx.measureText(bulletChar).width + 12) : 0;
     const totalMembersW = members.reduce((acc, name) => acc + bulletW + mCtx.measureText(name).width + memberGap, 0) - memberGap;
-    const dur = tDock + (gapAfterBadge + totalMembersW) / speed + 0.35;
+    const dur = tDock + (gapAfterBadge + totalMembersW) / speed + 0.35 + exitPad;
     return Math.max(4, Math.round(dur * 10) / 10);
   }
 
@@ -410,20 +422,21 @@
     const cfg = sanitizeConfig(rawConfig, rawConfig?.mode);
     const members = parseMembersList(rawMembers);
     if (cfg.mode === "short") {
+      const animPad = cfg.shortsAnim === "none" ? 0 : (SHORTS_ANIM_DUR * 2);
       if (cfg.shortsStyle === "slot") {
         const intro = (cfg.shortsSlotIntro || "").trim();
         const memberHold = Math.max(1.2, cfg.shortsSlotDur);
         const rollDur = Math.min(0.45, memberHold * 0.28);
         const introSpan = intro ? (1.5 + rollDur) : 0;
-        if (members.length === 0) return Math.max(3, Math.round((introSpan + 1.5) * 10) / 10);
-        return Math.max(3, Math.round((introSpan + members.length * memberHold) * 10) / 10);
+        if (members.length === 0) return Math.max(3, Math.round((introSpan + 1.5 + animPad) * 10) / 10);
+        return Math.max(3, Math.round((introSpan + members.length * memberHold + animPad) * 10) / 10);
       }
       if (cfg.shortsStyle === "floating") {
         const perPage = Math.max(1, Math.min(3, cfg.shortsFloatCount));
         const pageDur = Math.max(1.5, cfg.shortsFloatDur);
-        if (members.length === 0) return 3;
+        if (members.length === 0) return Math.round((3 + animPad) * 10) / 10;
         const pagesCount = Math.ceil(members.length / perPage);
-        return Math.max(2.5, Math.round(pagesCount * pageDur * 10) / 10);
+        return Math.max(2.5, Math.round((pagesCount * pageDur + animPad) * 10) / 10);
       }
       return computeShortsTickerAutoDuration(cfg, members, optMeasureCtx);
     }
@@ -1578,15 +1591,55 @@
   function renderMemberOverlayFrame(ctx, W, H, localTimeSec, rawConfig, rawMembers) {
     const cfg = sanitizeConfig(rawConfig, "short");
     const members = parseMembersList(rawMembers);
-    const t = Math.max(0, Number(localTimeSec) || 0);
+    const effDur = getEffectiveDuration(cfg, members, ctx);
+    const t = Math.max(0, Math.min(Number(localTimeSec) || 0, effDur));
+    const s = getShortsScaleFactor(W, H);
+    const animType = cfg.shortsAnim || "fade-slide";
+    const useAnim = animType !== "none" && effDur > 0.2;
+    const inDur = useAnim ? Math.min(SHORTS_ANIM_DUR, effDur * 0.45) : 0;
+    const outDur = useAnim ? Math.min(SHORTS_ANIM_DUR, effDur * 0.45) : 0;
+
+    let alpha = 1;
+    let offsetY = 0;
+    let scaleMul = 1;
+
+    if (useAnim) {
+      let pIn = 1;
+      let pOut = 1;
+      if (inDur > 0 && t < inDur) {
+        const u = Math.max(0, Math.min(1, t / inDur));
+        pIn = easeOutCubic(u);
+        if (animType === "fade-pop") scaleMul *= 0.86 + 0.14 * easeOutBackSoft(u);
+        if (animType === "fade-slide") offsetY += (1 - pIn) * 28 * s;
+      }
+      if (outDur > 0 && t > effDur - outDur) {
+        const u = Math.max(0, Math.min(1, (effDur - t) / outDur));
+        pOut = easeOutCubic(u);
+        if (animType === "fade-pop") scaleMul *= 0.9 + 0.1 * pOut;
+        if (animType === "fade-slide") offsetY += (1 - pOut) * 22 * s;
+      }
+      alpha = Math.max(0, Math.min(1, pIn * pOut));
+    }
+
+    if (alpha <= 0.002) return;
+
+    // Untuk slot & floating, tahan waktu baca nama selama animasi entrance berjalan agar durasi baca tidak terpotong
+    const contentT = cfg.shortsStyle === "ticker" ? t : Math.max(0, t - inDur);
+    const b = getShortsOverlayBounds(cfg, W, H);
+
     ctx.save();
-    // Transparan native di atas panel manga & strictly zero fade in/out
+    ctx.globalAlpha = alpha;
+    if (Math.abs(offsetY) > 0.01 || Math.abs(scaleMul - 1) > 0.0005) {
+      ctx.translate(b.cx, b.cy + offsetY);
+      ctx.scale(scaleMul, scaleMul);
+      ctx.translate(-b.cx, -b.cy);
+    }
     if (cfg.shortsStyle === "slot") {
-      drawShortsSlotRoll(ctx, cfg, members, W, H, t);
+      drawShortsSlotRoll(ctx, cfg, members, W, H, contentT);
     } else if (cfg.shortsStyle === "floating") {
-      drawShortsFloating(ctx, cfg, members, W, H, t);
+      drawShortsFloating(ctx, cfg, members, W, H, contentT);
     } else {
-      drawShortsTicker(ctx, cfg, members, W, H, t);
+      drawShortsTicker(ctx, cfg, members, W, H, contentT);
     }
     ctx.restore();
   }

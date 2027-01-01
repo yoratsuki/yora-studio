@@ -1,10 +1,10 @@
 <div align="center">
 
-# Yora Studio (v5.7.0)
+# Yora Studio (v5.7.1)
 
 **Editor video lokal ringan (zero-dependency Node.js + WebCodecs GPU + FFmpeg) khusus untuk workflow konten manga Shorts (9:16) dan Long-form (16:9).**
 
-![Version](https://img.shields.io/badge/version-v5.7.0-62C4F5?style=for-the-badge)
+![Version](https://img.shields.io/badge/version-v5.7.1-62C4F5?style=for-the-badge)
 ![Engine](https://img.shields.io/badge/Render-WebCodecs_GPU_+_FFmpeg-0B132B?style=for-the-badge)
 ![Runtime](https://img.shields.io/badge/Node.js-18+-10b981?style=for-the-badge&logo=node.js&logoColor=white)
 ![License](https://img.shields.io/badge/license-MIT-f59e0b?style=for-the-badge)
@@ -26,7 +26,7 @@ Yora Studio dirancang **menyatu dengan Yora Reader** (`yora-manga-reader`):
   - **Utama**: WebCodecs GPU (`VideoEncoder` H.264 Annex-B) dengan streaming chunk bertahap ke server lalu muxing audio via FFmpeg **`-c:v copy`** (tanpa re-encode video).
   - **Fallback Otomatis**: Jika WebCodecs tidak tersedia/gagal, otomatis beralih ke pipeline JPEG → FFmpeg dengan auto-detect encoder GPU (`h264_amf` → `h264_nvenc` → `h264_qsv` → `libx264` CPU).
   - **Verifikasi 2x & Tombol Batal Export**: Modal ringkasan sebelum render dimulai, dan pembatalan aman kapan saja dengan pembersihan file sementara otomatis.
-- **Soft Matte Minimalist UI & Dual Rasio (`v5.7.0`)**:
+- **Soft Matte Minimalist UI & Dual Rasio (`v5.7.1`)**:
   - Langsung masuk ke editor tanpa popup awal — pilih **Video Panjang 16:9** atau **Video Pendek 9:16** kapan saja lewat pill switcher di Top Bar.
   - Menggunakan **1 tata letak terpadu** yang nyaman (Media kiri · Preview di tengah · Inspektor kanan · Timeline lebar penuh di bawah) untuk kedua rasio, panel resizable, dan toggle **Safe Zone Shorts** otomatis muncul di overlay editor saat memilih **9:16**.
 - **Dual Aspect Ratio**: Switch cepat antara **9:16 (Shorts/Reels)** dan **16:9 (Long-Form 1080p)**.
