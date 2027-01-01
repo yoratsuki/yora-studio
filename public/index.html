@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Yora Studio</title>
   <link rel="icon" type="image/x-icon" href="favicon.ico" />
-  <link rel="stylesheet" href="style.css?v=557" />
+  <link rel="stylesheet" href="style.css?v=570" />
 </head>
 <body data-workspace="long">
   <header class="topbar">
@@ -18,7 +18,7 @@
         </svg>
       </div>
       <div class="brand-stack">
-        <span class="logo">Yora Studio <small class="ver-pill">v5.5.7</small></span>
+        <span class="logo">Yora Studio <small class="ver-pill">v5.7.0</small></span>
         <span id="projectNameLabel" class="proj-name-label" title="Klik untuk ganti nama tampilan proyek">Proyek Aktif</span>
       </div>
     </div>
@@ -159,6 +159,10 @@
           <span>Vid</span>
           <input id="videoUploadInput" type="file" accept="video/mp4,video/webm,video/quicktime,video/x-matroska,video/x-msvideo,.mp4,.webm,.mov,.mkv,.m4v,.avi" hidden />
         </label>
+        <button id="addOutroBtn" type="button" class="btn tiny asset-act-btn" title="Tambah Klip Outro Membership (16:9) / Member Overlay (9:16)">
+          <svg class="ui-ico" viewBox="0 0 24 24"><polygon points="12,3 14.8,8.8 21,9.7 16.5,14 17.6,20.2 12,17.2 6.4,20.2 7.5,14 3,9.7 9.2,8.8"/></svg>
+          <span id="addOutroBtnLabel">Outro</span>
+        </button>
         <div class="more-menu-wrap">
           <button id="moreMenuBtn" class="btn tiny icon-btn asset-act-btn" title="Menu Proyek, Watermark &amp; Font" aria-label="Menu Lainnya">
             <svg class="ui-ico" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.5" fill="currentColor" stroke="none"/></svg>
@@ -625,6 +629,167 @@
         </div>
       </div>
 
+      <!-- Inspector Outro / Member Overlay -->
+      <div id="outroInspector" class="inspector-body" hidden>
+        <div class="insp-section outro-insp-summary">
+          <div class="outro-insp-head">
+            <span id="outroInspTitle" class="insp-title inline-ico-lbl">
+              <svg class="ui-ico" viewBox="0 0 24 24"><polygon points="12,3 14.8,8.8 21,9.7 16.5,14 17.6,20.2 12,17.2 6.4,20.2 7.5,14 3,9.7 9.2,8.8"/></svg>
+              <span>Outro 16:9</span>
+            </span>
+            <span id="outroInspBadge" class="outro-dur-pill">Auto</span>
+          </div>
+          <div class="outro-stat-grid">
+            <div class="outro-stat-item">
+              <span class="outro-stat-lbl">Member</span>
+              <span id="outroInspMemberCount" class="outro-stat-val">0 nama</span>
+            </div>
+            <div class="outro-stat-item">
+              <span class="outro-stat-lbl">Durasi Klip</span>
+              <span id="outroInspDurVal" class="outro-stat-val">19.0 dtk</span>
+            </div>
+          </div>
+          <div id="outroInspWarn" class="outro-inline-warn" hidden></div>
+
+          <label class="select-row" style="margin-top:4px">
+            <span id="outroQuickStyleLbl">Layout</span>
+            <select id="outroQuickStyleSelect"></select>
+          </label>
+
+          <div id="outroQuickLongBox" class="outro-quick-box">
+            <label class="toggle-row">
+              <input id="outroQuickGuideChk" type="checkbox" checked />
+              <span>Panduan End Screen (Editor)</span>
+            </label>
+          </div>
+
+          <div id="outroQuickShortsBox" class="outro-quick-box" hidden>
+            <div class="control-row">
+              <span>Posisi X</span>
+              <input id="outroQuickXSlider" type="range" min="0" max="100" step="0.5" value="50" />
+              <span id="outroQuickXVal" class="val-sm">50%</span>
+            </div>
+            <div class="control-row">
+              <span>Posisi Y</span>
+              <input id="outroQuickYSlider" type="range" min="0" max="100" step="0.5" value="70" />
+              <span id="outroQuickYVal" class="val-sm">70%</span>
+            </div>
+            <div class="control-row">
+              <span>Skala</span>
+              <input id="outroQuickScaleSlider" type="range" min="40" max="150" step="1" value="100" />
+              <span id="outroQuickScaleVal" class="val-sm">100%</span>
+            </div>
+            <span class="outro-mini-hint">Bisa langsung di-drag di layar Preview.</span>
+          </div>
+
+          <button id="openOutroModalBtn" type="button" class="btn small outro-open-modal-btn">
+            <svg class="ui-ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1.02 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+            <span>Atur Outro &amp; Member...</span>
+          </button>
+        </div>
+
+        <details class="insp-acc" open>
+          <summary class="insp-acc-head">
+            <span class="acc-title"><svg class="ui-ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span>Layer &amp; Waktu</span></span>
+            <span class="acc-chev">▾</span>
+          </summary>
+          <div class="insp-acc-body">
+            <label class="select-row">
+              <span>Layer</span>
+              <select id="outroTrackSelect"></select>
+            </label>
+            <div class="row-2">
+              <label>Mulai (s)<input id="outroStartInput" type="number" step="0.1" min="0" /></label>
+              <label>Durasi (s)<input id="outroDurReadonly" type="number" step="0.1" disabled /></label>
+            </div>
+          </div>
+        </details>
+
+        <div class="insp-footer row-2">
+          <button id="dupOutroClipBtn" type="button" class="btn small" style="justify-content:center">Duplikat</button>
+          <button id="deleteOutroClipBtn" type="button" class="btn small danger" style="justify-content:center">Hapus</button>
+        </div>
+      </div>
+
+      <!-- Inspector Klip Watermark (Timeline) -->
+      <div id="watermarkInspector" class="inspector-body" hidden>
+        <div class="insp-section outro-insp-summary">
+          <div class="outro-insp-head">
+            <span class="insp-title inline-ico-lbl">
+              <svg class="ui-ico" viewBox="0 0 24 24"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><circle cx="7" cy="7" r="1.5" fill="currentColor" stroke="none"/></svg>
+              <span>Watermark</span>
+            </span>
+            <span class="outro-dur-pill">Timeline</span>
+          </div>
+          <label class="select-row">
+            <span>Teks</span>
+            <input id="wmClipTextInput" type="text" placeholder="NAMA CHANNEL" />
+          </label>
+          <label class="select-row">
+            <span>Posisi</span>
+            <select id="wmClipPosSelect">
+              <option value="top-left">Kiri Atas</option>
+              <option value="top-center">Atas Tengah</option>
+              <option value="top-right">Kanan Atas</option>
+              <option value="bottom-left">Kiri Bawah</option>
+              <option value="bottom-center">Bawah Tengah</option>
+              <option value="bottom-right">Kanan Bawah</option>
+            </select>
+          </label>
+          <div class="control-row">
+            <span>Ukuran</span>
+            <input id="wmClipSizeSlider" type="range" min="16" max="80" value="36" />
+            <span id="wmClipSizeVal" class="val-sm">36px</span>
+          </div>
+          <div class="control-row">
+            <span>Opasitas</span>
+            <input id="wmClipOpacitySlider" type="range" min="5" max="100" value="48" />
+            <span id="wmClipOpacityVal" class="val-sm">48%</span>
+          </div>
+          <div class="control-row">
+            <span>Fade In</span>
+            <input id="wmClipFadeInSlider" type="range" min="0" max="2" step="0.05" value="0" />
+            <span id="wmClipFadeInVal" class="val-sm">0.00s</span>
+          </div>
+          <div class="control-row">
+            <span>Fade Out</span>
+            <input id="wmClipFadeOutSlider" type="range" min="0" max="2" step="0.05" value="0" />
+            <span id="wmClipFadeOutVal" class="val-sm">0.00s</span>
+          </div>
+        </div>
+
+        <details class="insp-acc" open>
+          <summary class="insp-acc-head">
+            <span class="acc-title"><svg class="ui-ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span>Waktu Muncul &amp; Berakhir</span></span>
+            <span class="acc-chev">▾</span>
+          </summary>
+          <div class="insp-acc-body">
+            <label class="select-row">
+              <span>Layer</span>
+              <select id="wmClipTrackSelect"></select>
+            </label>
+            <div class="row-2">
+              <label>Mulai (s)<input id="wmClipStartInput" type="number" step="0.1" min="0" /></label>
+              <label>Selesai (s)<input id="wmClipEndInput" type="number" step="0.1" min="0.1" /></label>
+            </div>
+            <label class="select-row">
+              <span>Durasi (s)</span>
+              <input id="wmClipDurInput" type="number" step="0.1" min="0.1" style="width:92px" />
+            </label>
+            <div class="wm-quick-btns">
+              <button id="wmSpanFullBtn" type="button" class="btn tiny" title="Muncul dari 0s sampai akhir video">0s → Akhir</button>
+              <button id="wmSpanUntilOutroBtn" type="button" class="btn tiny" title="Otomatis selesai tepat sebelum Klip Outro dimulai">Sampai Outro</button>
+            </div>
+            <span class="outro-mini-hint">Tarik ujung kiri/kanan klip di Timeline atau tekan B untuk potong di tengah.</span>
+          </div>
+        </details>
+
+        <div class="insp-footer row-2">
+          <button id="dupWmClipBtn" type="button" class="btn small" style="justify-content:center">Duplikat</button>
+          <button id="deleteWmClipBtn" type="button" class="btn small danger" style="justify-content:center">Hapus</button>
+        </div>
+      </div>
+
       <!-- Inspector Audio -->
       <div id="audioInspector" class="inspector-body" hidden>
         <div class="insp-section">
@@ -852,7 +1017,9 @@
           <input id="wmOpacitySlider" type="range" min="5" max="100" value="48" />
           <span id="wmOpacityVal" class="val-sm">48%</span>
         </div>
-        <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:6px">
+        <div id="wmTimelineHint" class="outro-mini-hint" hidden>Watermark sedang diatur lewat klip di Timeline. Klik &ldquo;+ ke Timeline&rdquo; untuk tambah rentang baru.</div>
+        <div style="display:flex;justify-content:space-between;gap:8px;margin-top:6px">
+          <button id="wmAddTimelineBtn" type="button" class="btn small" title="Masukkan Watermark sebagai klip di Timeline agar waktu muncul &amp; selesai bebas diatur">+ ke Timeline</button>
           <button id="wmCloseBtn" class="btn primary small">Simpan &amp; Tutup</button>
         </div>
       </div>
@@ -990,9 +1157,265 @@
     </div>
   </div>
 
-  <script src="curves.js?v=557"></script>
-  <script src="renderer.js?v=557"></script>
-  <script src="app.js?v=557"></script>
+  <!-- Outro & Member Overlay Modal Editor (Soft Matte Minimalist) -->
+  <div id="outroModal" class="modal-backdrop" hidden>
+    <div class="export-box outro-modal-box">
+      <div class="outro-modal-head">
+        <div>
+          <h3 id="outroModalTitle">Atur Outro &amp; Member</h3>
+          <span id="outroModalSub" class="outro-modal-sub">Daftar member tersimpan global di PC untuk 16:9 &amp; 9:16.</span>
+        </div>
+        <button id="outroModalCloseBtn" type="button" class="btn tiny icon-btn ghost-icon" title="Tutup" aria-label="Tutup Editor Outro">✕</button>
+      </div>
+
+      <div class="outro-modal-body">
+        <!-- Kolom Kiri: Live Mini Preview -->
+        <div class="outro-preview-col">
+          <div id="outroPreviewStage" class="outro-preview-stage">
+            <canvas id="outroPreviewCanvas" width="960" height="540"></canvas>
+          </div>
+          <div class="outro-preview-bar">
+            <button id="outroPreviewPlayBtn" type="button" class="btn tiny icon-btn" title="Play / Pause Preview">
+              <svg class="ui-ico" viewBox="0 0 24 24"><polygon points="6,4 20,12 6,20" fill="currentColor" stroke="none"/></svg>
+            </button>
+            <input id="outroPreviewSlider" type="range" min="0" max="10" step="0.05" value="2" />
+            <span id="outroPreviewTime" class="val-sm outro-time-val">02.0s / 19.0s</span>
+          </div>
+          <div id="outroModalWarn" class="outro-modal-warn" hidden></div>
+        </div>
+
+        <!-- Kolom Kanan: Tabs & Kontrol -->
+        <div class="outro-controls-col">
+          <div id="outroModalTabs" class="sub-tabs outro-tabs">
+            <button type="button" class="sub-tab-btn active" data-outrotab="bg">Latar</button>
+            <button type="button" class="sub-tab-btn" data-outrotab="overlay">Overlay</button>
+            <button type="button" class="sub-tab-btn" data-outrotab="member">Member</button>
+            <button type="button" class="sub-tab-btn" data-outrotab="frame">Bingkai</button>
+            <button type="button" class="sub-tab-btn" data-outrotab="pos">Posisi</button>
+          </div>
+
+          <div class="outro-tab-scroll">
+            <!-- Tab: Latar (16:9) -->
+            <div id="outroPaneBg" class="outro-pane">
+              <div class="outro-field-lbl">Sumber Latar</div>
+              <div class="outro-chip-row" id="outroBgTypeChips">
+                <button type="button" class="outro-chip" data-bgtype="default">Default</button>
+                <button type="button" class="outro-chip" data-bgtype="solid">Solid Matte</button>
+                <button type="button" class="outro-chip" data-bgtype="custom">Custom</button>
+              </div>
+              <div class="outro-bg-actions">
+                <label class="btn tiny file-btn">
+                  <svg class="ui-ico" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+                  <span>Upload PC</span>
+                  <input id="outroBgFileInput" type="file" accept="image/*" hidden />
+                </label>
+                <button id="outroPickAssetBtn" type="button" class="btn tiny">
+                  <svg class="ui-ico" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 15l-5-5L5 20"/></svg>
+                  <span>Ambil dari Panel</span>
+                </button>
+              </div>
+              <div id="outroBgNameLbl" class="outro-mini-hint" hidden></div>
+              <div id="outroAssetPicker" class="outro-asset-picker" hidden></div>
+
+              <div class="outro-sep"></div>
+              <div class="control-row"><span>Blur</span><input id="omBlur" type="range" min="0" max="24" step="0.5" /><span id="omBlurVal" class="val-sm">0px</span></div>
+              <div class="control-row"><span>Dim</span><input id="omDim" type="range" min="0" max="85" step="1" /><span id="omDimVal" class="val-sm">22%</span></div>
+              <div class="control-row"><span>Scrim</span><input id="omScrim" type="range" min="0" max="95" step="1" /><span id="omScrimVal" class="val-sm">68%</span></div>
+              <div class="control-row"><span>Tint</span><input id="omTint" type="range" min="0" max="65" step="1" /><span id="omTintVal" class="val-sm">18%</span></div>
+              <div class="control-row"><span>Zoom</span><input id="omZoom" type="range" min="100" max="180" step="1" /><span id="omZoomVal" class="val-sm">100%</span></div>
+              <div class="control-row"><span>Pan X</span><input id="omPanX" type="range" min="-100" max="100" step="1" /><span id="omPanXVal" class="val-sm">0%</span></div>
+              <div class="control-row"><span>Pan Y</span><input id="omPanY" type="range" min="-100" max="100" step="1" /><span id="omPanYVal" class="val-sm">0%</span></div>
+              <label class="toggle-row"><input id="omKenBurns" type="checkbox" /><span>Efek Ken Burns Halus</span></label>
+
+              <div class="outro-sep"></div>
+              <div id="omManualDurRow" class="control-row"><span>Durasi</span><input id="omDuration" type="range" min="8" max="30" step="1" /><span id="omDurationVal" class="val-sm">19s</span></div>
+              <div id="omAutoDurHint" class="outro-mini-hint" hidden>Durasi otomatis mengikuti jumlah member &amp; kecepatan scroll.</div>
+              <div class="control-row"><span>Fade</span><input id="omFade" type="range" min="0" max="2.5" step="0.1" /><span id="omFadeVal" class="val-sm">1.0s</span></div>
+              <div class="row-2">
+                <label>Warna Fade
+                  <select id="omFadeColor">
+                    <option value="#121418">Matte (#121418)</option>
+                    <option value="#0B132B">Navy (#0B132B)</option>
+                    <option value="#000000">Hitam (#000000)</option>
+                  </select>
+                </label>
+                <label class="toggle-row" style="align-self:end;padding-bottom:6px"><input id="omFadeEase" type="checkbox" /><span>Fade Halus</span></label>
+              </div>
+            </div>
+
+            <!-- Tab: Overlay (9:16) -->
+            <div id="outroPaneOverlay" class="outro-pane" hidden>
+              <div class="outro-field-lbl">Gaya Overlay Shorts (Zero Fade In/Out)</div>
+              <div class="outro-chip-row" id="outroShortsStyleChips">
+                <button type="button" class="outro-chip" data-sstyle="ticker">Ticker</button>
+                <button type="button" class="outro-chip" data-sstyle="slot">Slot Roll</button>
+                <button type="button" class="outro-chip" data-sstyle="floating">Floating</button>
+              </div>
+
+              <div class="row-2" style="margin-top:4px">
+                <label>Warna Aksen<input id="omShortsAccent" type="color" value="#62C4F5" /></label>
+                <label>Simbol Bullet<input id="omShortsBullet" type="text" maxlength="4" placeholder="✦" /></label>
+              </div>
+              <div class="outro-font-row">
+                <label class="select-row" style="flex:1"><span>Font</span><select id="omShortsFontSelect"></select></label>
+                <label class="btn tiny file-btn" title="Upload font ke folder fonts/">
+                  <span>+ Font</span>
+                  <input id="omFontUploadShorts" type="file" accept=".ttf,.otf,.woff,.woff2" hidden />
+                </label>
+              </div>
+
+              <div class="outro-sep"></div>
+              <!-- Ticker Options -->
+              <div id="omOptTicker" class="outro-sub-group">
+                <div class="outro-field-lbl">Lebar Pita</div>
+                <div class="outro-chip-row" id="omTickerWidthChips">
+                  <button type="button" class="outro-chip" data-twidth="full">Full 100%</button>
+                  <button type="button" class="outro-chip" data-twidth="compact">Compact</button>
+                </div>
+                <label>Kalimat Pembuka<input id="omTickerIntro" type="text" /></label>
+                <label>Teks Badge<input id="omTickerBadge" type="text" /></label>
+                <div class="control-row"><span>Kecepatan</span><input id="omTickerSpeed" type="range" min="100" max="480" step="10" /><span id="omTickerSpeedVal" class="val-sm">300</span></div>
+              </div>
+
+              <!-- Slot Roll Options -->
+              <div id="omOptSlot" class="outro-sub-group" hidden>
+                <label>Judul Kartu<input id="omSlotTitle" type="text" /></label>
+                <label>Pesan Pembuka (1.5s)<input id="omSlotIntro" type="text" /></label>
+                <div class="control-row"><span>Durasi/Nama</span><input id="omSlotDur" type="range" min="1.2" max="5.0" step="0.1" /><span id="omSlotDurVal" class="val-sm">2.2s</span></div>
+              </div>
+
+              <!-- Floating Options -->
+              <div id="omOptFloating" class="outro-sub-group" hidden>
+                <label>Judul Atas<input id="omFloatTitle" type="text" /></label>
+                <div class="outro-field-lbl">Nama per Halaman</div>
+                <div class="outro-chip-row" id="omFloatCountChips">
+                  <button type="button" class="outro-chip" data-fcount="1">1 Nama</button>
+                  <button type="button" class="outro-chip" data-fcount="2">2 Nama</button>
+                  <button type="button" class="outro-chip" data-fcount="3">3 Nama</button>
+                </div>
+                <div class="control-row"><span>Durasi/Hal</span><input id="omFloatDur" type="range" min="1.5" max="6.0" step="0.1" /><span id="omFloatDurVal" class="val-sm">2.8s</span></div>
+              </div>
+            </div>
+
+            <!-- Tab: Member (Shared Global List + 16:9 Typography) -->
+            <div id="outroPaneMember" class="outro-pane" hidden>
+              <div class="outro-member-head">
+                <span class="outro-field-lbl" style="margin:0">Daftar Member Global</span>
+                <span id="omMemberCountBadge" class="outro-dur-pill">0 member</span>
+              </div>
+              <textarea id="omMembersText" rows="6" placeholder="Satu nama per baris, contoh:&#10;@member1&#10;@member2"></textarea>
+              <div class="outro-mem-tools">
+                <button id="omMemSortBtn" type="button" class="btn tiny">A–Z</button>
+                <button id="omMemDedupBtn" type="button" class="btn tiny">Hapus Duplikat</button>
+                <button id="omMemCleanBtn" type="button" class="btn tiny">Rapikan</button>
+                <label class="btn tiny file-btn">
+                  <span>Impor .txt</span>
+                  <input id="omMemFileInput" type="file" accept=".txt,text/plain" hidden />
+                </label>
+              </div>
+
+              <div id="omLongTextSection" class="outro-sub-group">
+                <div class="outro-sep"></div>
+                <div class="outro-field-lbl">Tata Letak Daftar (16:9)</div>
+                <div class="outro-chip-row" id="omListModeChips">
+                  <button type="button" class="outro-chip" data-lmode="static1">1 Kolom</button>
+                  <button type="button" class="outro-chip" data-lmode="static2">2 Kolom</button>
+                  <button type="button" class="outro-chip" data-lmode="scroll">Credit Scroll</button>
+                </div>
+                <div class="control-row"><span>Ukuran Font</span><input id="omFontSize" type="range" min="16" max="44" step="1" /><span id="omFontSizeVal" class="val-sm">30px</span></div>
+                <label class="toggle-row"><input id="omAutoFit" type="checkbox" /><span>Auto-Fit Ukuran Font</span></label>
+                <div id="omScrollSpeedRow" class="control-row" hidden><span>Kecepatan</span><input id="omScrollSpeed" type="range" min="14" max="90" step="1" /><span id="omScrollSpeedVal" class="val-sm">38</span></div>
+
+                <div class="row-2">
+                  <label>Animasi Masuk
+                    <select id="omTextAnim">
+                      <option value="none">Mati</option>
+                      <option value="fade">Fade</option>
+                      <option value="slide">Slide Halus</option>
+                    </select>
+                  </label>
+                  <label>Rata Teks
+                    <select id="omTextAlign">
+                      <option value="left">Kiri</option>
+                      <option value="center">Tengah</option>
+                    </select>
+                  </label>
+                </div>
+
+                <div class="outro-font-row">
+                  <label class="select-row" style="flex:1"><span>Font</span><select id="omLongFontSelect"></select></label>
+                  <label class="btn tiny file-btn" title="Upload font ke folder fonts/">
+                    <span>+ Font</span>
+                    <input id="omFontUploadLong" type="file" accept=".ttf,.otf,.woff,.woff2" hidden />
+                  </label>
+                </div>
+                <label>Simbol Bullet<input id="omLongBullet" type="text" maxlength="4" placeholder="✦" /></label>
+
+                <label class="toggle-row"><input id="omShowEyebrow" type="checkbox" /><span>Tampilkan Eyebrow</span></label>
+                <input id="omEyebrow" type="text" placeholder="MEMBERSHIP" />
+                <label class="toggle-row"><input id="omShowHeading" type="checkbox" /><span>Tampilkan Judul</span></label>
+                <input id="omHeading" type="text" placeholder="Makasih udah nemenin bercerita" />
+                <label class="toggle-row"><input id="omShowDivider" type="checkbox" /><span>Garis Pemisah Halus</span></label>
+                <label class="toggle-row"><input id="omShowFooter" type="checkbox" /><span>Tampilkan Footer</span></label>
+                <input id="omFooter" type="text" placeholder="NAMA CHANNEL" />
+              </div>
+            </div>
+
+            <!-- Tab: Bingkai (16:9) -->
+            <div id="outroPaneFrame" class="outro-pane" hidden>
+              <div class="outro-field-lbl">Efek Bingkai Frame</div>
+              <div class="outro-chip-row" id="omBorderStyleChips">
+                <button type="button" class="outro-chip" data-bstyle="none">Mati</button>
+                <button type="button" class="outro-chip" data-bstyle="mana">Mana</button>
+                <button type="button" class="outro-chip" data-bstyle="wind">Angin</button>
+                <button type="button" class="outro-chip" data-bstyle="both">Keduanya</button>
+              </div>
+              <div class="control-row"><span>Opasitas FX</span><input id="omFxAlpha" type="range" min="15" max="100" step="1" /><span id="omFxAlphaVal" class="val-sm">60%</span></div>
+              <div class="control-row"><span>Kecepatan</span><input id="omFxSpeed" type="range" min="0.2" max="2.0" step="0.1" /><span id="omFxSpeedVal" class="val-sm">0.7x</span></div>
+              <div class="control-row"><span>Jarak Tepi</span><input id="omFxInset" type="range" min="18" max="68" step="1" /><span id="omFxInsetVal" class="val-sm">36px</span></div>
+              <label class="select-row"><span>Warna Aksen &amp; FX</span><input id="omFxColor" type="color" value="#62C4F5" style="width:56px;height:26px" /></label>
+
+              <div class="outro-sep"></div>
+              <div class="outro-field-lbl">Panduan YouTube End Screen (Hanya Editor)</div>
+              <div class="outro-chip-row" id="omGuideChips">
+                <button type="button" class="outro-chip" data-guide="off">Mati</button>
+                <button type="button" class="outro-chip" data-guide="1">1 Video + Sub</button>
+                <button type="button" class="outro-chip" data-guide="2">2 Video + Sub</button>
+              </div>
+              <span class="outro-mini-hint">Kotak panduan tidak pernah ikut ke-render ke file MP4.</span>
+            </div>
+
+            <!-- Tab: Posisi (9:16) -->
+            <div id="outroPanePos" class="outro-pane" hidden>
+              <div class="control-row"><span>Posisi X</span><input id="omShortsX" type="range" min="0" max="100" step="0.5" /><span id="omShortsXVal" class="val-sm">50%</span></div>
+              <div class="control-row"><span>Posisi Y</span><input id="omShortsY" type="range" min="0" max="100" step="0.5" /><span id="omShortsYVal" class="val-sm">70%</span></div>
+              <div class="control-row"><span>Skala</span><input id="omShortsScale" type="range" min="40" max="150" step="1" /><span id="omShortsScaleVal" class="val-sm">100%</span></div>
+              <div class="outro-field-lbl" style="margin-top:6px">Preset Posisi Cepat</div>
+              <div class="outro-chip-row">
+                <button type="button" class="outro-chip" data-spos="50,18">Atas Aman</button>
+                <button type="button" class="outro-chip" data-spos="50,50">Tengah</button>
+                <button type="button" class="outro-chip" data-spos="50,70">Bawah Aman</button>
+              </div>
+              <span class="outro-mini-hint">Atau drag langsung elemen di mini-preview kiri / preview utama.</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="outro-modal-footer">
+        <span id="outroModalDurBadge" class="outro-dur-pill">Durasi: 19.0 dtk</span>
+        <div class="curve-footer-btns">
+          <button id="outroModalCancelBtn" type="button" class="btn small">Batal</button>
+          <button id="outroModalApplyBtn" type="button" class="btn primary small">Simpan &amp; Terapkan</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="curves.js?v=570"></script>
+  <script src="outro-engine.js?v=570"></script>
+  <script src="renderer.js?v=570"></script>
+  <script src="app.js?v=570"></script>
   <!-- Global Drag & Drop Overlay -->
   <div id="dropOverlay" class="drop-overlay" hidden>
     <div class="drop-box">

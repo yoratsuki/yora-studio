@@ -358,6 +358,7 @@ window.YoraRenderer = (() => {
   // Resolve mode filter manga: "ink" (Ink Clear), "navy" (Yora Navy #0B132B), atau "none"
   function getClipMangaFilter(clip) {
     if (!clip) return "none";
+    if (clip.mediaType === "outro" || clip.mediaType === "member_overlay" || clip.mediaType === "watermark") return "none";
     if (clip.mangaFilter === "ink" || clip.mangaFilter === "navy" || clip.mangaFilter === "none") {
       return clip.mangaFilter;
     }
@@ -471,7 +472,7 @@ window.YoraRenderer = (() => {
       try { applyMangaFilterLut(g, c.width, c.height, fMode, fStr); } catch (_) {}
     }
 
-    if (filteredCache.size >= 60) {
+    if (filteredCache.size >= 20) {
       const firstKey = filteredCache.keys().next().value;
       filteredCache.delete(firstKey);
     }
@@ -508,6 +509,28 @@ window.YoraRenderer = (() => {
       .filter(c => time >= c.start - 0.0005 && time < c.start + c.duration - 0.0005)
       .sort((a, b) => (a.trackIndex ?? 0) - (b.trackIndex ?? 0));
     for (const clip of activeImages) {
+      if (clip.mediaType === "watermark") continue; // Dirender di pass 3 (di atas panel, outro, & subtitle)
+      if (clip.mediaType === "outro" && window.YoraOutroEngine) {
+        const oCfg = clip.outroConfig || {};
+        const bgType = oCfg.bgType || "default";
+        const bgUrl = bgType === "custom" && oCfg.bgUrl ? oCfg.bgUrl : window.YoraOutroEngine.DEFAULT_BG_URL;
+        let bgImg = bgType === "solid" ? null : imageCache.get(bgUrl);
+        if (bgType !== "solid" && !bgImg && window.preloadImage) {
+          bgImg = window.preloadImage(bgUrl);
+        }
+        window.YoraOutroEngine.renderOutroFrame(
+          ctx, W, H, Math.max(0, time - clip.start),
+          oCfg, project.globalMembers || [], bgImg, bgUrl
+        );
+        continue;
+      }
+      if (clip.mediaType === "member_overlay" && window.YoraOutroEngine) {
+        window.YoraOutroEngine.renderMemberOverlayFrame(
+          ctx, W, H, Math.max(0, time - clip.start),
+          clip.outroConfig || {}, project.globalMembers || []
+        );
+        continue;
+      }
       const vKey = clip.mediaType === "video"
         ? (window.getVideoCacheKey ? window.getVideoCacheKey(clip, project) : `${clip.url}::${clip.trackIndex ?? 0}::0`)
         : clip.url;
@@ -735,9 +758,9 @@ window.YoraRenderer = (() => {
       ctx.restore();
     }
 
-    // 3. Render Watermark channel (jika diaktifkan)
-    const wm = project.watermark;
-    if (wm && wm.enabled && (wm.text || "").trim()) {
+    // 3. Render Watermark channel (prioritas klip Timeline; fallback ke global legacy bila belum ada klip watermark)
+    function drawWatermarkOverlay(wm, alphaMul = 1) {
+      if (!wm || !(wm.text || "").trim() || alphaMul <= 0.001) return;
       ctx.save();
       const wmSize = wm.fontSize || 36;
       const wmFont = wm.fontFamily || "MANGA TEMPLE";
@@ -745,7 +768,8 @@ window.YoraRenderer = (() => {
       const padY = Math.round(H * 0.11);
       ctx.font = `700 ${wmSize}px "${wmFont}", "manga_temple", "MANGA TEMPLE", Impact, sans-serif`;
       const rawOp = Number(wm.opacity ?? 48);
-      ctx.globalAlpha = Math.max(0.05, Math.min(1, (Number.isFinite(rawOp) ? rawOp : 48) / 100));
+      const baseOp = Math.max(0.05, Math.min(1, (Number.isFinite(rawOp) ? rawOp : 48) / 100));
+      ctx.globalAlpha = Math.max(0, Math.min(1, baseOp * alphaMul));
       ctx.textBaseline = "middle";
       ctx.lineJoin = "round";
       ctx.shadowColor = "transparent";
@@ -769,8 +793,36 @@ window.YoraRenderer = (() => {
       ctx.restore();
     }
 
+    const hasWatermarkClips = project.imageClips.some(c => c.mediaType === "watermark");
+    if (hasWatermarkClips) {
+      const activeWms = activeImages.filter(c => c.mediaType === "watermark");
+      for (const wc of activeWms) {
+        const localT = time - wc.start;
+        let alphaMul = 1;
+        const fIn = Math.max(0, Number(wc.fadeIn) || 0);
+        const fOut = Math.max(0, Number(wc.fadeOut) || 0);
+        if (fIn > 0.005 && localT < fIn) {
+          alphaMul *= window.YoraCurves.ease("Ease", Math.max(0, Math.min(1, localT / Math.min(fIn, wc.duration))));
+        }
+        if (fOut > 0.005) {
+          const rem = wc.duration - localT;
+          const effOut = Math.min(fOut, wc.duration);
+          if (rem < effOut) alphaMul *= window.YoraCurves.ease("Ease", Math.max(0, Math.min(1, rem / effOut)));
+        }
+        drawWatermarkOverlay(wc.watermarkConfig || project.watermark, alphaMul);
+      }
+    } else if (project.watermark && project.watermark.enabled && (project.watermark.text || "").trim()) {
+      drawWatermarkOverlay(project.watermark, 1);
+    }
+
     ctx.restore();
   }
 
-  return { renderFrame };
+  function clearCaches() {
+    filteredCache.clear();
+    censorBlurCache.clear();
+    textLayoutCache.clear();
+  }
+
+  return { renderFrame, clearCaches };
 })();

@@ -1,4 +1,4 @@
-// Yora Studio v5.5.5 — Timeline, Live Preview, Web Audio Sync & FFmpeg Export
+// Yora Studio v5.7.0 — Timeline, Live Preview, Web Audio Sync & FFmpeg Export
 function escapeHtml(str) {
   return String(str ?? "")
     .replace(/&/g, "&amp;")
@@ -25,6 +25,7 @@ const project = {
   textTrackCount: 1,
   audioTrackCount: 2,
   mutedTracks: { image: {}, audio: {} },
+  globalMembers: [],
   watermark: {
     enabled: false,
     text: "NAMA CHANNEL",
@@ -103,8 +104,35 @@ const snapGuide = document.getElementById("snapGuide");
 
 const inspectorEmpty = document.getElementById("inspectorEmpty");
 const imageInspector = document.getElementById("imageInspector");
+const outroInspector = document.getElementById("outroInspector");
+const watermarkInspector = document.getElementById("watermarkInspector");
 const textInspector = document.getElementById("textInspector");
 const audioInspector = document.getElementById("audioInspector");
+
+function isOutroClip(c) {
+  return Boolean(c && (c.mediaType === "outro" || c.mediaType === "member_overlay"));
+}
+
+function isWatermarkClip(c) {
+  return Boolean(c && c.mediaType === "watermark");
+}
+
+function isSpecialImageClip(c) {
+  return isOutroClip(c) || isWatermarkClip(c);
+}
+
+function getOutroBgUrl(c) {
+  const cfg = c?.outroConfig || {};
+  if (cfg.bgType === "solid") return "";
+  if (cfg.bgType === "custom" && cfg.bgUrl) return cfg.bgUrl;
+  return window.YoraOutroEngine ? window.YoraOutroEngine.DEFAULT_BG_URL : "/assets/outro-default-bg.jpg";
+}
+
+function preloadOutroClipAssets(c) {
+  if (!c || c.mediaType !== "outro") return;
+  const bgUrl = getOutroBgUrl(c);
+  if (bgUrl) preloadImage(bgUrl);
+}
 
 const openCurveModalBtn = document.getElementById("openCurveModalBtn");
 const curveTriggerIcon = document.getElementById("curveTriggerIcon");
@@ -132,7 +160,9 @@ function captureSnapshot() {
     imageTrackCount: project.imageTrackCount,
     textTrackCount: project.textTrackCount,
     audioTrackCount: project.audioTrackCount,
-    mutedTracks: project.mutedTracks || { image: {}, audio: {} }
+    mutedTracks: project.mutedTracks || { image: {}, audio: {} },
+    watermark: project.watermark || null,
+    globalMembers: project.globalMembers || []
   });
 }
 
@@ -157,8 +187,27 @@ function applySnapshot(snapStr) {
     image: (data.mutedTracks?.image && typeof data.mutedTracks.image === "object") ? { ...data.mutedTracks.image } : {},
     audio: (data.mutedTracks?.audio && typeof data.mutedTracks.audio === "object") ? { ...data.mutedTracks.audio } : {}
   };
+  if (data.watermark && typeof data.watermark === "object") {
+    project.watermark = { ...project.watermark, ...data.watermark };
+  }
+  if (Array.isArray(data.globalMembers)) {
+    const prevKey = JSON.stringify(project.globalMembers || []);
+    const nextMembers = data.globalMembers.map(s => String(s ?? "").trim()).filter(Boolean);
+    const nextKey = JSON.stringify(nextMembers);
+    project.globalMembers = nextMembers;
+    if (prevKey !== nextKey) {
+      try { localStorage.setItem("yora_global_members_v1", nextKey); } catch (_) {}
+      fetch("/api/members", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ members: nextMembers })
+      }).catch(() => {});
+    }
+  }
   for (const c of project.imageClips) {
-    if (c.mediaType === "video") preloadVideo(c.url, getVideoCacheKey(c));
+    if (c.mediaType === "outro") preloadOutroClipAssets(c);
+    else if (c.mediaType === "member_overlay" || c.mediaType === "watermark") continue;
+    else if (c.mediaType === "video") preloadVideo(c.url, getVideoCacheKey(c));
     else preloadImage(c.url, c.name);
   }
   const imgIds = new Set(project.imageClips.map(c => c.id));
@@ -167,7 +216,9 @@ function applySnapshot(snapStr) {
   for (const id of Array.from(selectedImageIds)) if (!imgIds.has(id)) selectedImageIds.delete(id);
   for (const id of Array.from(selectedTextIds)) if (!txtIds.has(id)) selectedTextIds.delete(id);
   for (const id of Array.from(selectedAudioIds)) if (!audIds.has(id)) selectedAudioIds.delete(id);
-  if (selected && !getSelectedClip()) selected = null;
+  const selCur = selected ? getSelectedClip() : null;
+  if (!selCur || Boolean(lockedTracks[selected.type]?.[selCur.trackIndex ?? 0])) selected = null;
+  if (typeof syncWatermarkBtn === "function") syncWatermarkBtn();
   syncInspector();
   renderTimeline();
   renderPreview();
@@ -364,7 +415,7 @@ function toggleTrackMute(kind, trackIndex) {
   else delete project.mutedTracks[kind][trackIndex];
 
   if (kind === "audio") {
-    if (isPlaying) startAudioFrom(currentTime);
+    if (isPlaying) startAudioFrom(currentTime, playbackToken);
     showToast(`Track Audio ${trackIndex + 1} ${next ? "di-mute" : "aktif lagi"}`, false, 1100);
   } else if (kind === "image") {
     for (const c of project.imageClips) {
@@ -461,7 +512,7 @@ if (projectNameLabel) {
   });
 }
 
-function setRatio(w, h, fromMode = false) {
+function setRatio(w, h) {
   project.width = w;
   project.height = h;
   applyPreviewCanvasSize();
@@ -471,8 +522,10 @@ function setRatio(w, h, fromMode = false) {
   ratio916.setAttribute("aria-selected", String(isShort));
   ratio169.setAttribute("aria-selected", String(!isShort));
   syncPreviewHeader();
+  const addOutroBtnLabel = document.getElementById("addOutroBtnLabel");
+  if (addOutroBtnLabel) addOutroBtnLabel.textContent = isShort ? "Member" : "Outro";
   const targetMode = isShort ? "short" : "long";
-  if (!fromMode && document.body.dataset.workspace !== targetMode) {
+  if (document.body.dataset.workspace !== targetMode) {
     workspaceLayout.mode = targetMode;
     document.body.dataset.workspace = targetMode;
     applyWorkspaceCssVars();
@@ -527,6 +580,14 @@ async function loadCustomFonts(fonts) {
   else if (customFonts[0] && project.watermark && project.watermark.fontFamily === "manga_temple") {
     project.watermark.fontFamily = customFonts[0].name;
   }
+  if (typeof window.syncOutroFontSelects === "function") window.syncOutroFontSelects();
+  if (typeof window.recalcAllOutroDurations === "function") {
+    if (document.fonts && document.fonts.ready) {
+      document.fonts.ready.then(() => window.recalcAllOutroDurations()).catch(() => {});
+    } else {
+      window.recalcAllOutroDurations();
+    }
+  }
 }
 
 function preloadImage(url, fallbackName = "") {
@@ -536,17 +597,26 @@ function preloadImage(url, fallbackName = "") {
   const img = new Image();
   img.decoding = "async";
   let retried = 0;
+  img._retrying = false;
+  img._loadDone = false;
   img.onload = () => {
+    img._retrying = false;
+    img._loadDone = true;
     if (img.decode) img.decode().catch(() => {}).finally(() => renderPreview());
     else renderPreview();
   };
   img.onerror = () => {
     if (retried === 0 && url.includes("?")) {
       retried = 1;
+      img._retrying = true;
       img.src = url.split("?")[0];
     } else if (retried < 2 && fallbackName) {
       retried = 2;
+      img._retrying = true;
       img.src = `/folder-file/${encodeURIComponent(fallbackName)}`;
+    } else {
+      img._retrying = false;
+      img._loadDone = true;
     }
   };
   img.src = url;
@@ -569,7 +639,7 @@ if (hdNoiseSelect) {
     const raw = Number(hdNoiseSelect.value);
     hdNoiseLevel = Number.isFinite(raw) ? Math.max(-1, Math.min(3, Math.round(raw))) : 1;
     localStorage.setItem(HD_NOISE_KEY, String(hdNoiseLevel));
-    const labels = { "-1": "Off (-1)", "0": "Minimal (0)", "1": "Low (1)", "2": "High (2)", "3": "Highest (3)" };
+    const labels = { "-1": "Off (-1)", "1": "Low (1)", "2": "High (2)", "3": "Highest (3)" };
     showToast(`Noise Waifu2x diset ke ${labels[String(hdNoiseLevel)] || hdNoiseLevel}`, false, 1500);
     refreshWorkspace(false);
   });
@@ -1679,11 +1749,25 @@ function snapTime(rawSec, excludeId = null, includePlayhead = true) {
 
 function syncInspector() {
   const clip = getSelectedClip();
+  const selIsOutro = Boolean(clip && selected.type === "image" && isOutroClip(clip));
+  const selIsWm = Boolean(clip && selected.type === "image" && isWatermarkClip(clip));
   inspectorEmpty.hidden = Boolean(clip);
-  imageInspector.hidden = !(clip && selected.type === "image");
+  imageInspector.hidden = !(clip && selected.type === "image" && !selIsOutro && !selIsWm);
+  if (outroInspector) outroInspector.hidden = !selIsOutro;
+  if (watermarkInspector) watermarkInspector.hidden = !selIsWm;
   textInspector.hidden = !(clip && selected.type === "text");
   audioInspector.hidden = !(clip && selected.type === "audio");
   if (!clip) return;
+
+  if (selIsOutro) {
+    if (typeof window.syncOutroInspectorUI === "function") window.syncOutroInspectorUI(clip);
+    return;
+  }
+
+  if (selIsWm) {
+    if (typeof window.syncWatermarkInspectorUI === "function") window.syncWatermarkInspectorUI(clip);
+    return;
+  }
 
   if (selected.type === "image") {
     const localT = Math.max(0, Math.min(clip.duration, currentTime - clip.start));
@@ -1987,8 +2071,13 @@ function setKeyframeAtPlayhead() {
 imgTrackSelect.addEventListener("change", e => {
   const c = getSelectedClip();
   if (!c || selected.type !== "image") return;
+  const targetIdx = Number(e.target.value) || 0;
+  if (lockedTracks.image[targetIdx]) {
+    e.target.value = String(c.trackIndex ?? 0);
+    return showToast(`Panel ${targetIdx + 1} sedang terkunci!`, true);
+  }
   pushUndo();
-  c.trackIndex = Number(e.target.value) || 0;
+  c.trackIndex = targetIdx;
   renderTimeline();
   renderPreview();
 });
@@ -2665,7 +2754,7 @@ document.getElementById("applyAllVisualBtn").addEventListener("click", () => {
   const str = c.mangaFilterIntensity ?? c.clearIntensity ?? 1.0;
   let count = 0;
   for (const item of project.imageClips) {
-    if (item.mediaType === "video") continue; // Jangan timpa filter manga ke klip video outro!
+    if (item.mediaType === "video" || isSpecialImageClip(item)) continue; // Jangan timpa filter manga ke klip video/outro/member/watermark!
     item.mangaFilter = mode;
     item.mangaFilterIntensity = str;
     delete item.clearFilter;
@@ -2698,8 +2787,13 @@ if (txtTrackSelect) {
   txtTrackSelect.addEventListener("change", e => {
     const c = getSelectedClip();
     if (!c || selected.type !== "text") return;
+    const targetIdx = Number(e.target.value) || 0;
+    if (lockedTracks.text[targetIdx]) {
+      e.target.value = String(c.trackIndex ?? 0);
+      return showToast(`Teks ${targetIdx + 1} sedang terkunci!`, true);
+    }
     pushUndo();
-    c.trackIndex = Number(e.target.value) || 0;
+    c.trackIndex = targetIdx;
     renderTimeline();
     renderPreview();
   });
@@ -2886,8 +2980,13 @@ document.getElementById("dupTextBtn").addEventListener("click", () => {
 audTrackSelect.addEventListener("change", e => {
   const c = getSelectedClip();
   if (!c || selected.type !== "audio") return;
+  const targetIdx = Number(e.target.value) || 0;
+  if (lockedTracks.audio[targetIdx]) {
+    e.target.value = String(c.trackIndex ?? 0);
+    return showToast(`Audio ${targetIdx + 1} sedang terkunci!`, true);
+  }
   pushUndo();
-  c.trackIndex = Number(e.target.value) || 0;
+  c.trackIndex = targetIdx;
   renderTimeline();
 });
 document.getElementById("audStart").addEventListener("input", e => { const c = getSelectedClip(); if (c) { c.start = Math.max(0, parseFloat(e.target.value) || 0); renderTimeline(); } });
@@ -2921,6 +3020,7 @@ function deleteSelectedClip() {
   selected = null;
   const maxUsedImg = project.imageClips.reduce((m, x) => Math.max(m, x.trackIndex ?? 0), 0);
   project.imageTrackCount = Math.max(1, maxUsedImg + 1);
+  if (typeof syncWatermarkBtn === "function") syncWatermarkBtn();
   syncInspector(); renderTimeline(); renderPreview();
 }
 document.getElementById("deleteImgClipBtn").addEventListener("click", deleteSelectedClip);
@@ -2961,6 +3061,9 @@ function trimClipAtPlayhead(side) {
   const hit = getClipUnderPlayhead();
   if (!hit) return showToast("Arahkan garis merah (playhead) ke tengah klip yang mau dipotong!", true);
   const { type, clip: c } = hit;
+  if (isOutroClip(c)) {
+    return showToast("Durasi Klip Outro / Member diatur lewat Inspector atau Modal Editor.", true);
+  }
   selectClip(type, c.id, true);
   const cutOffset = Number((currentTime - c.start).toFixed(2));
   if (cutOffset <= 0.08 || cutOffset >= c.duration - 0.08) {
@@ -2994,6 +3097,9 @@ function splitSelectedClip() {
     }
   }
   if (!c) return showToast("Arahkan garis merah ke klip yang mau dipotong!", true);
+  if (isOutroClip(c)) {
+    return showToast("Klip Outro / Member tidak bisa di-split. Ubah gaya atau daftar member lewat Modal Editor.", true);
+  }
   const cutOffset = Number((currentTime - c.start).toFixed(2));
   if (cutOffset <= 0.08 || cutOffset >= c.duration - 0.08) {
     return showToast("Geser garis merah (playhead) ke tengah klip yang mau dipotong!", true);
@@ -3022,6 +3128,7 @@ function splitSelectedClip() {
   }
 
   selectClip(selected.type, rightClip.id);
+  if (typeof syncWatermarkBtn === "function") syncWatermarkBtn();
   renderTimeline();
   renderPreview();
   showToast(`Klip dipotong di ${currentTime.toFixed(2)}s!`);
@@ -3081,6 +3188,7 @@ function pasteCopiedClip() {
 
   list.push(clone);
   selectClip(clipClipboard.type, clone.id);
+  if (typeof syncWatermarkBtn === "function") syncWatermarkBtn();
   currentTime = Number((clone.start + Math.min(0.15, clone.duration / 2)).toFixed(2));
   renderTimeline();
   renderPreview();
@@ -3256,6 +3364,12 @@ function renderTimeline() {
 
       if (type === "image" && c.mediaType === "video") {
         el.classList.add("video-clip");
+      } else if (type === "image" && c.mediaType === "outro") {
+        el.classList.add("outro-clip");
+      } else if (type === "image" && c.mediaType === "member_overlay") {
+        el.classList.add("outro-clip", "member-overlay-clip");
+      } else if (type === "image" && c.mediaType === "watermark") {
+        el.classList.add("watermark-clip");
       }
       const labelSpan = document.createElement("span");
       labelSpan.className = "clip-label";
@@ -3263,6 +3377,15 @@ function renderTimeline() {
         labelSpan.textContent = c.text;
       } else if (c.mediaType === "video") {
         labelSpan.innerHTML = `${UI_ICONS.video}<span>${escapeHtml(c.name)}</span>${c.muted ? '<span class="clip-mute-tag">MUTE</span>' : ""}`;
+      } else if (c.mediaType === "outro") {
+        const lm = c.outroConfig?.listMode === "scroll" ? "SCROLL" : (c.outroConfig?.listMode === "static2" ? "2 KOL" : "1 KOL");
+        labelSpan.innerHTML = `<span>${escapeHtml(c.name || "Outro 16:9")}</span><span class="outro-clip-tag">${lm}</span>`;
+      } else if (c.mediaType === "member_overlay") {
+        const st = String(c.outroConfig?.shortsStyle || "ticker").toUpperCase();
+        labelSpan.innerHTML = `<span>${escapeHtml(c.name || "Member Overlay")}</span><span class="outro-clip-tag">${st}</span>`;
+      } else if (c.mediaType === "watermark") {
+        const wmLbl = (c.watermarkConfig?.text || c.name || "Watermark").trim();
+        labelSpan.innerHTML = `<span>${escapeHtml(wmLbl)}</span><span class="outro-clip-tag">WM</span>`;
       } else {
         labelSpan.textContent = c.name;
       }
@@ -3275,6 +3398,10 @@ function renderTimeline() {
       leftHandle.addEventListener("mousedown", e => {
         e.stopPropagation();
         e.preventDefault();
+        if (isOutroClip(c)) {
+          selectClip(type, c.id, true);
+          return showToast("Durasi Klip Outro / Member diatur lewat Inspector atau Modal Editor.", false, 1600);
+        }
         selectClip(type, c.id, true);
         const beforeDrag = captureSnapshot();
         const startX = e.clientX;
@@ -3325,6 +3452,10 @@ function renderTimeline() {
       rightHandle.addEventListener("mousedown", e => {
         e.stopPropagation();
         e.preventDefault();
+        if (isOutroClip(c)) {
+          selectClip(type, c.id, true);
+          return showToast("Durasi Klip Outro / Member diatur lewat Inspector atau Modal Editor.", false, 1600);
+        }
         selectClip(type, c.id, true);
         const beforeDrag = captureSnapshot();
         const startX = e.clientX;
@@ -3540,7 +3671,7 @@ function renderTimeline() {
                 const r = ln.getBoundingClientRect();
                 if (mv.clientY >= r.top && mv.clientY <= r.bottom) {
                   const newIdx = Number(ln.dataset.trackIndex);
-                  if (!Number.isNaN(newIdx) && (c.trackIndex ?? 0) !== newIdx) {
+                  if (!Number.isNaN(newIdx) && !lockedTracks.text[newIdx] && (c.trackIndex ?? 0) !== newIdx) {
                     c.trackIndex = newIdx;
                     ln.appendChild(el);
                     el.classList.toggle("txt-overlay", newIdx > 0);
@@ -3578,7 +3709,7 @@ function renderTimeline() {
                 const r = ln.getBoundingClientRect();
                 if (mv.clientY >= r.top && mv.clientY <= r.bottom) {
                   const newIdx = Number(ln.dataset.trackIndex);
-                  if (!Number.isNaN(newIdx) && (c.trackIndex ?? 0) !== newIdx) {
+                  if (!Number.isNaN(newIdx) && !lockedTracks.image[newIdx] && (c.trackIndex ?? 0) !== newIdx) {
                     c.trackIndex = newIdx;
                     ln.appendChild(el);
                     el.classList.toggle("img-overlay", newIdx > 0);
@@ -3615,7 +3746,7 @@ function renderTimeline() {
                 const r = ln.getBoundingClientRect();
                 if (mv.clientY >= r.top && mv.clientY <= r.bottom) {
                   const newIdx = Number(ln.dataset.trackIndex);
-                  if (!Number.isNaN(newIdx) && (c.trackIndex ?? 0) !== newIdx) {
+                  if (!Number.isNaN(newIdx) && !lockedTracks.audio[newIdx] && (c.trackIndex ?? 0) !== newIdx) {
                     c.trackIndex = newIdx;
                     ln.appendChild(el);
                     el.classList.toggle("aud-bgm", newIdx > 0);
@@ -4086,7 +4217,7 @@ let previewGuides = { vLines: [], hLines: [] };
 function getSelectedImageBox() {
   if (!selected || selected.type !== "image") return null;
   const clip = getSelectedClip();
-  if (!clip || currentTime < clip.start || currentTime >= clip.start + clip.duration) return null;
+  if (!clip || isSpecialImageClip(clip) || currentTime < clip.start || currentTime >= clip.start + clip.duration) return null;
   const img = (clip.mediaType === "video" ? imageCache.get(getVideoCacheKey(clip)) : null) || imageCache.get(clip.url);
   const dim = getMediaDims(img);
   if (!dim.ready) return null;
@@ -4193,6 +4324,32 @@ function drawPreviewOverlay() {
   }
 
   if (isPlaying) return;
+
+  // Panduan YouTube End Screen (HANYA di #previewOverlay saat edit, tidak pernah ikut ke-render MP4)
+  if (window.YoraOutroEngine) {
+    const activeOutro = project.imageClips
+      .filter(c => c.mediaType === "outro" && currentTime >= c.start - 0.0005 && currentTime < c.start + c.duration - 0.0005)
+      .sort((a, b) => (b.trackIndex ?? 0) - (a.trackIndex ?? 0))[0];
+    if (activeOutro && activeOutro.outroConfig?.guide && activeOutro.outroConfig.guide !== "off") {
+      ovCtx.save();
+      ovCtx.translate(m.offX, m.offY);
+      ovCtx.scale(m.scaleX, m.scaleY);
+      window.YoraOutroEngine.drawEndScreenGuide(ovCtx, project.width, project.height, activeOutro.outroConfig.guide);
+      ovCtx.restore();
+    }
+
+    // Kotak seleksi Member Overlay 9:16 (bisa di-drag langsung di preview!)
+    const selClip = getSelectedClip();
+    if (selClip && selClip.mediaType === "member_overlay" && currentTime >= selClip.start && currentTime < selClip.start + selClip.duration) {
+      const b = window.YoraOutroEngine.getShortsOverlayBounds(selClip.outroConfig || {}, project.width, project.height);
+      ovCtx.save();
+      ovCtx.strokeStyle = "#62C4F5";
+      ovCtx.lineWidth = 1.6;
+      ovCtx.setLineDash([7, 5]);
+      ovCtx.strokeRect(toX(b.x) - 3, toY(b.y) - 3, b.w * m.scaleX + 6, b.h * m.scaleY + 6);
+      ovCtx.restore();
+    }
+  }
 
   // Garis bantu snap magnetik (tengah & 4 pinggir batas layar)
   ovCtx.save();
@@ -4361,7 +4518,6 @@ if (previewStage) {
     }
   }, { passive: false });
 }
-window.addEventListener("resize", () => drawPreviewOverlay());
 
 function clientToCanvasCoords(e) {
   const rect = previewCanvas.getBoundingClientRect();
@@ -4438,6 +4594,18 @@ previewOverlay.addEventListener("mousemove", e => {
   if (isPlaying) { previewOverlay.style.cursor = "default"; return; }
   if (activeRotateDrag) { previewOverlay.style.cursor = "grabbing"; return; }
   const pt = clientToCanvasCoords(e);
+  if (window.YoraOutroEngine) {
+    const activeMember = project.imageClips
+      .filter(c => c.mediaType === "member_overlay" && !lockedTracks.image[c.trackIndex ?? 0] && currentTime >= c.start && currentTime < c.start + c.duration)
+      .sort((a, b) => (b.trackIndex ?? 0) - (a.trackIndex ?? 0))[0];
+    if (activeMember) {
+      const b = window.YoraOutroEngine.getShortsOverlayBounds(activeMember.outroConfig || {}, project.width, project.height);
+      if (pt.x >= b.x - 10 && pt.x <= b.x + b.w + 10 && pt.y >= b.y - 10 && pt.y <= b.y + b.h + 10) {
+        previewOverlay.style.cursor = "move";
+        return;
+      }
+    }
+  }
   const imgBox = getSelectedImageBox();
   if (imgBox) {
     const corner = hitTestImageCorner(e, imgBox);
@@ -4459,6 +4627,52 @@ previewOverlay.addEventListener("mousedown", e => {
   if (isPlaying) return;
   const pt = clientToCanvasCoords(e);
 
+  // Drag langsung posisi Member Overlay 9:16 di atas Preview utama
+  if (window.YoraOutroEngine) {
+    const activeMembers = project.imageClips
+      .filter(c => c.mediaType === "member_overlay" && !lockedTracks.image[c.trackIndex ?? 0] && currentTime >= c.start && currentTime < c.start + c.duration)
+      .sort((a, b) => (b.trackIndex ?? 0) - (a.trackIndex ?? 0));
+    for (const mc of activeMembers) {
+      const b = window.YoraOutroEngine.getShortsOverlayBounds(mc.outroConfig || {}, project.width, project.height);
+      if (pt.x >= b.x - 10 && pt.x <= b.x + b.w + 10 && pt.y >= b.y - 10 && pt.y <= b.y + b.h + 10) {
+        e.preventDefault();
+        if (!mc.outroConfig || typeof mc.outroConfig !== "object") {
+          mc.outroConfig = window.YoraOutroEngine.sanitizeConfig({}, "short");
+        }
+        selectClip("image", mc.id, true);
+        const beforeDrag = captureSnapshot();
+        const startPt = pt;
+        const origX = Number(mc.outroConfig.shortsX ?? 50);
+        const origY = Number(mc.outroConfig.shortsY ?? 70);
+        const qX = document.getElementById("outroQuickXSlider");
+        const qXV = document.getElementById("outroQuickXVal");
+        const qY = document.getElementById("outroQuickYSlider");
+        const qYV = document.getElementById("outroQuickYVal");
+        const onMove = mv => {
+          const cur = clientToCanvasCoords(mv);
+          const nx = Math.max(0, Math.min(100, Number((origX + ((cur.x - startPt.x) / project.width) * 100).toFixed(1))));
+          const ny = Math.max(0, Math.min(100, Number((origY + ((cur.y - startPt.y) / project.height) * 100).toFixed(1))));
+          mc.outroConfig.shortsX = nx;
+          mc.outroConfig.shortsY = ny;
+          if (qX) qX.value = nx;
+          if (qXV) qXV.textContent = `${nx}%`;
+          if (qY) qY.value = ny;
+          if (qYV) qYV.textContent = `${ny}%`;
+          renderPreview();
+        };
+        const onUp = () => {
+          window.removeEventListener("mousemove", onMove);
+          window.removeEventListener("mouseup", onUp);
+          if (captureSnapshot() !== beforeDrag) pushUndo(beforeDrag);
+          renderPreview();
+        };
+        window.addEventListener("mousemove", onMove);
+        window.addEventListener("mouseup", onUp);
+        return;
+      }
+    }
+  }
+
   let imgBox = getSelectedImageBox();
   const hitCornerAlready = imgBox && hitTestImageCorner(e, imgBox);
   if (!hitCornerAlready) {
@@ -4469,6 +4683,7 @@ previewOverlay.addEventListener("mousedown", e => {
     if (activeImgs.length > 0 && (!selected || selected.type !== "text")) {
       let picked = null;
       for (const cand of activeImgs) {
+        if (isSpecialImageClip(cand)) continue;
         const img = cand.mediaType === "video"
           ? (imageCache.get(getVideoCacheKey(cand)) || imageCache.get(cand.url))
           : imageCache.get(cand.url);
@@ -4705,7 +4920,6 @@ async function startAudioFrom(offsetSec, token = null) {
   if (token !== null && (token !== playbackToken || !isPlaying)) return false;
 
   const myToken = token !== null ? token : ++playbackToken;
-  const now = audioCtx.currentTime;
   const pending = [];
   for (const clip of project.audioClips) {
     if (isTrackMuted("audio", clip.trackIndex ?? 0)) continue;
@@ -4884,7 +5098,7 @@ function buildExportAudioTracks() {
   ];
 }
 
-// Optimasi 60fps: skip seekVideoExact jika selisih source time < 0.03s pada klip video yang sama
+// Optimasi 60fps: skip seekVideoExact hanya jika selisih source time < 0.012s agar video klip tetap mulus 60fps penuh (step 0.0167s)
 async function syncExportVideoClips(videoClips, t, videoSeekState) {
   if (!videoClips.length) return;
   for (const vc of videoClips) {
@@ -4899,7 +5113,7 @@ async function syncExportVideoClips(videoClips, t, videoSeekState) {
         !isSameDomClip ||
         vid.readyState < 2 ||
         sourceT < prev.sourceT - 0.001 ||
-        Math.abs(sourceT - prev.sourceT) >= 0.03;
+        Math.abs(sourceT - prev.sourceT) >= 0.012;
       if (needsSeek) {
         vid._activeClipId = vc.id;
         await seekVideoExact(vid, sourceT, 5000, true);
@@ -4924,6 +5138,16 @@ function getStaticFrameSignature(t) {
 
   const parts = [`S|${project.width}x${project.height}|${JSON.stringify(project.watermark || null)}`];
   for (const clip of activeImages) {
+    if (isOutroClip(clip)) return null; // Outro & Member Overlay beranimasi tiap frame (Ken Burns, border FX, scroll, ticker, slot roll, floating)
+    if (isWatermarkClip(clip)) {
+      const ltWm = t - clip.start;
+      const wmIn = Math.max(0, Number(clip.fadeIn) || 0);
+      const wmOut = Math.max(0, Number(clip.fadeOut) || 0);
+      if (wmIn > 0.005 && ltWm < wmIn) return null;
+      if (wmOut > 0.005 && (clip.duration - ltWm) < wmOut) return null;
+      parts.push(`WM:${clip.id}:${clip.trackIndex ?? 0}:${JSON.stringify(clip.watermarkConfig || null)}`);
+      continue;
+    }
     if (clip.mediaType === "video") return null;
     if (clip.microShake || clip.delayZoom || clip.coverPopAnim) return null;
     if (Array.isArray(clip.keyframes) && clip.keyframes.length > 0) return null;
@@ -5394,23 +5618,50 @@ async function startExportRender() {
     const totalFrames = Math.max(1, Math.ceil(totalDuration * fps));
     const audioTracks = buildExportAudioTracks();
 
-    // Pastikan seluruh panel gambar selesai didecode sebelum frame 0 dirender
-    const staticImgs = project.imageClips.filter(c => c.mediaType !== "video" && c.url);
-    if (staticImgs.length > 0) {
-      statusEl.textContent = "Memuat semua panel gambar...";
-      await Promise.all(staticImgs.map(c => {
-        const existing = imageCache.get(c.url);
+    // Pastikan seluruh panel gambar, background outro, & font custom selesai dimuat sebelum frame 0 dirender
+    const staticUrls = new Set();
+    for (const c of project.imageClips) {
+      if (c.mediaType === "video" || c.mediaType === "member_overlay" || c.mediaType === "watermark") continue;
+      if (c.mediaType === "outro") {
+        const bgUrl = getOutroBgUrl(c);
+        if (bgUrl) staticUrls.add(bgUrl);
+      } else if (c.url) {
+        staticUrls.add(c.url);
+      }
+    }
+    if (staticUrls.size > 0) {
+      statusEl.textContent = "Memuat semua panel gambar & latar...";
+      await Promise.all(Array.from(staticUrls).map(url => {
+        const existing = imageCache.get(url);
         if (existing && existing.complete && existing.naturalWidth > 0) return Promise.resolve();
-        const img = preloadImage(c.url, c.name);
+        const img = preloadImage(url);
         if (!img || (img.complete && img.naturalWidth > 0)) return Promise.resolve();
         return new Promise(resolve => {
-          const done = () => resolve();
-          img.addEventListener("load", done, { once: true });
-          img.addEventListener("error", done, { once: true });
-          setTimeout(done, 4000);
+          let settled = false;
+          const finish = () => {
+            if (settled) return;
+            settled = true;
+            img.removeEventListener("load", onLoad);
+            img.removeEventListener("error", onErr);
+            clearTimeout(timer);
+            resolve();
+          };
+          const onLoad = () => finish();
+          const onErr = () => {
+            // Tunggu bila preloadImage sedang menjalankan retry URL (? stripped / /folder-file/)
+            setTimeout(() => {
+              if (!img._retrying) finish();
+            }, 25);
+          };
+          const timer = setTimeout(finish, 4000);
+          img.addEventListener("load", onLoad);
+          img.addEventListener("error", onErr);
         });
       }));
       if (exportCancelRequested) return;
+    }
+    if (document.fonts && document.fonts.ready) {
+      await document.fonts.ready.catch(() => {});
     }
 
     // Dedicated offscreen canvas + MessageChannel yield: kebal throttling walau mouse diam total!
@@ -5520,7 +5771,13 @@ window.addEventListener("keydown", e => {
     return;
   }
 
-  // Escape menutup modal kurva / konfirmasi export
+  // Escape menutup modal kurva / outro / konfirmasi export
+  const outroModalEl = document.getElementById("outroModal");
+  if (e.key === "Escape" && outroModalEl && !outroModalEl.hidden) {
+    e.preventDefault();
+    if (typeof window.closeOutroModal === "function") window.closeOutroModal();
+    return;
+  }
   if (e.key === "Escape" && curveModal && !curveModal.hidden) {
     e.preventDefault();
     closeCurveModal(true);
@@ -5532,8 +5789,12 @@ window.addEventListener("keydown", e => {
     return;
   }
 
+  // Blokir seluruh shortcut timeline selama ada modal terbuka
+  const anyModalOpen = Array.from(document.querySelectorAll(".modal-backdrop")).some(el => !el.hidden);
+  if (anyModalOpen) return;
+
   // Spasi selalu Play/Pause KECUALI sedang mengetik di kotak teks/textarea (di angka/checkbox/slider/select langsung Play!)
-  if (e.code === "Space" && !isTypingText && !ae?.closest(".modal-backdrop") && (!curveModal || curveModal.hidden) && (!exportConfirmModal || exportConfirmModal.hidden) && !isExporting) {
+  if (e.code === "Space" && !isTypingText && !ae?.closest(".modal-backdrop") && !isExporting) {
     if (ae && ae !== document.body && typeof ae.blur === "function") ae.blur();
     e.preventDefault();
     isPlaying ? pausePlayback() : startPlayback();
@@ -5792,9 +6053,12 @@ async function restoreProjectState() {
     syncWatermarkBtn();
     lastSavedHash = JSON.stringify(buildProjectPayload());
     for (const c of project.imageClips) {
-      if (c.mediaType === "video") preloadVideo(c.url, getVideoCacheKey(c));
+      if (c.mediaType === "outro") preloadOutroClipAssets(c);
+      else if (c.mediaType === "member_overlay" || c.mediaType === "watermark") continue;
+      else if (c.mediaType === "video") preloadVideo(c.url, getVideoCacheKey(c));
       else preloadImage(c.url, c.name);
     }
+    if (typeof window.recalcAllOutroDurations === "function") window.recalcAllOutroDurations();
     for (const a of project.audioClips) {
       getAudioBuffer(a.url).then(() => renderTimeline()).catch(() => {});
     }
@@ -5825,6 +6089,20 @@ document.getElementById("clearProjBtn").addEventListener("click", async () => {
   selectedKfIdx = null;
   selected = null;
   currentTime = 0;
+  // Eviksi seluruh cache gambar, audio, video DOM pool, & offscreen canvas agar RAM langsung lega
+  imageCache.forEach(media => {
+    if (media && media.tagName === "VIDEO") {
+      try { media.pause(); media.removeAttribute("src"); media.load(); } catch (_) {}
+      media._lastFrame = null;
+    }
+  });
+  imageCache.clear();
+  audioBuffers.clear();
+  audioPeaks.clear();
+  const vidPool = document.getElementById("hiddenVideoPool");
+  if (vidPool) vidPool.innerHTML = "";
+  if (window.YoraRenderer?.clearCaches) window.YoraRenderer.clearCaches();
+  if (window.YoraOutroEngine?.clearCaches) window.YoraOutroEngine.clearCaches();
   saveProjectState(true, true, true);
   if (confirm("Sekalian bersihkan file audio/gambar lama di folder media/ biar harddisk lega?")) {
     await fetch("/api/media/clear", { method: "POST" }).catch(() => {});
@@ -5864,12 +6142,232 @@ const wmOpacityVal = document.getElementById("wmOpacityVal");
 
 function syncWatermarkBtn() {
   if (!watermarkBtn) return;
-  const enabled = Boolean(project.watermark?.enabled);
+  const wmCount = project.imageClips.filter(isWatermarkClip).length;
+  const enabled = wmCount > 0 || Boolean(project.watermark?.enabled);
   watermarkBtn.classList.toggle("active-toggle", enabled);
+  const label = wmCount > 0 ? `Watermark: TL (${wmCount})` : (enabled ? "Watermark: ON" : "Watermark");
   const lbl = watermarkBtn.querySelector("span");
-  if (lbl) lbl.textContent = enabled ? "Watermark: ON" : "Watermark";
-  else watermarkBtn.textContent = enabled ? "Watermark: ON" : "Watermark";
+  if (lbl) lbl.textContent = label;
+  else watermarkBtn.textContent = label;
+  const hint = document.getElementById("wmTimelineHint");
+  if (hint) hint.hidden = wmCount === 0;
 }
+
+function addWatermarkToTimeline() {
+  const wm = project.watermark || {};
+  const text = (wmTextInput ? wmTextInput.value : wm.text) || "NAMA CHANNEL";
+  const position = (wmPosSelect ? wmPosSelect.value : wm.position) || "top-center";
+  const fontSize = Number(wmSizeSlider ? wmSizeSlider.value : wm.fontSize) || 36;
+  const opacity = Number(wmOpacitySlider ? wmOpacitySlider.value : wm.opacity) || 48;
+  const fontFamily = wm.fontFamily || "manga_temple";
+
+  // Simpan juga sebagai preset default watermark
+  project.watermark = { enabled: false, text, fontFamily, position, fontSize, opacity };
+
+  // Default durasi: 0s sampai sebelum Klip Outro pertama (bila ada), atau seluruh durasi video
+  const firstOutro = project.imageClips
+    .filter(c => c.mediaType === "outro")
+    .sort((a, b) => (a.start || 0) - (b.start || 0))[0];
+  const baseTotal = Math.max(5, getTotalDuration());
+  const dur = firstOutro && firstOutro.start > 0.5
+    ? Number(firstOutro.start.toFixed(2))
+    : Number(baseTotal.toFixed(2));
+
+  let trackIdx = Math.max(0, project.imageTrackCount - 1);
+  const hasOverlap = (ti) => project.imageClips.some(x =>
+    (x.trackIndex ?? 0) === ti && x.start < dur - 0.02 && (x.start + x.duration) > 0.02
+  );
+  while (hasOverlap(trackIdx) || Boolean(lockedTracks.image[trackIdx])) trackIdx += 1;
+  if (trackIdx >= project.imageTrackCount) project.imageTrackCount = trackIdx + 1;
+
+  pushUndo();
+  const clip = {
+    id: uid(),
+    mediaType: "watermark",
+    name: text.trim() || "Watermark",
+    url: "",
+    trackIndex: trackIdx,
+    start: 0,
+    duration: Math.max(0.5, dur),
+    fadeIn: 0,
+    fadeOut: 0,
+    watermarkConfig: { text, fontFamily, position, fontSize, opacity }
+  };
+  project.imageClips.push(clip);
+  if (watermarkModal) watermarkModal.hidden = true;
+  selectClip("image", clip.id);
+  syncWatermarkBtn();
+  renderTimeline();
+  renderPreview();
+  saveProjectState(true);
+  showToast(firstOutro && firstOutro.start > 0.5
+    ? `Watermark ditambahkan ke Timeline (0s → ${dur.toFixed(1)}s, berhenti sebelum Outro)!`
+    : `Watermark ditambahkan ke Timeline (0s → ${dur.toFixed(1)}s)!`);
+}
+
+function syncWatermarkInspectorUI(clip) {
+  if (!clip || !isWatermarkClip(clip)) return;
+  const wc = clip.watermarkConfig || (clip.watermarkConfig = {
+    text: project.watermark?.text || "NAMA CHANNEL",
+    fontFamily: project.watermark?.fontFamily || "manga_temple",
+    position: project.watermark?.position || "top-center",
+    fontSize: project.watermark?.fontSize || 36,
+    opacity: project.watermark?.opacity ?? 48
+  });
+  document.getElementById("wmClipTextInput").value = wc.text || "";
+  document.getElementById("wmClipPosSelect").value = wc.position || "top-center";
+  document.getElementById("wmClipSizeSlider").value = wc.fontSize || 36;
+  document.getElementById("wmClipSizeVal").textContent = `${wc.fontSize || 36}px`;
+  document.getElementById("wmClipOpacitySlider").value = wc.opacity ?? 48;
+  document.getElementById("wmClipOpacityVal").textContent = `${wc.opacity ?? 48}%`;
+  const fIn = Number(clip.fadeIn || 0);
+  const fOut = Number(clip.fadeOut || 0);
+  document.getElementById("wmClipFadeInSlider").value = fIn;
+  document.getElementById("wmClipFadeInVal").textContent = `${fIn.toFixed(2)}s`;
+  document.getElementById("wmClipFadeOutSlider").value = fOut;
+  document.getElementById("wmClipFadeOutVal").textContent = `${fOut.toFixed(2)}s`;
+
+  const trSel = document.getElementById("wmClipTrackSelect");
+  if (trSel) {
+    trSel.innerHTML = "";
+    for (let i = project.imageTrackCount - 1; i >= 0; i--) {
+      const o = document.createElement("option");
+      o.value = String(i);
+      o.textContent = i === 0 ? "Panel 1 (Bawah)" : `Panel ${i + 1} (Atas)`;
+      trSel.appendChild(o);
+    }
+    trSel.value = String(clip.trackIndex ?? 0);
+  }
+  const st = Number(clip.start || 0);
+  const dr = Number(clip.duration || 0.1);
+  document.getElementById("wmClipStartInput").value = st.toFixed(2);
+  document.getElementById("wmClipDurInput").value = dr.toFixed(2);
+  document.getElementById("wmClipEndInput").value = (st + dr).toFixed(2);
+}
+window.syncWatermarkInspectorUI = syncWatermarkInspectorUI;
+
+document.getElementById("wmAddTimelineBtn")?.addEventListener("click", addWatermarkToTimeline);
+document.getElementById("wmClipTextInput")?.addEventListener("input", e => {
+  const c = getSelectedClip(); if (!isWatermarkClip(c)) return;
+  c.watermarkConfig.text = e.target.value;
+  c.name = e.target.value.trim() || "Watermark";
+  renderTimeline();
+  renderPreview();
+});
+document.getElementById("wmClipPosSelect")?.addEventListener("change", e => {
+  const c = getSelectedClip(); if (!isWatermarkClip(c)) return;
+  pushUndo();
+  c.watermarkConfig.position = e.target.value;
+  renderPreview();
+});
+document.getElementById("wmClipSizeSlider")?.addEventListener("input", e => {
+  const c = getSelectedClip(); if (!isWatermarkClip(c)) return;
+  const v = Number(e.target.value) || 36;
+  c.watermarkConfig.fontSize = v;
+  document.getElementById("wmClipSizeVal").textContent = `${v}px`;
+  renderPreview();
+});
+document.getElementById("wmClipOpacitySlider")?.addEventListener("input", e => {
+  const c = getSelectedClip(); if (!isWatermarkClip(c)) return;
+  const v = Number(e.target.value) || 48;
+  c.watermarkConfig.opacity = v;
+  document.getElementById("wmClipOpacityVal").textContent = `${v}%`;
+  renderPreview();
+});
+document.getElementById("wmClipFadeInSlider")?.addEventListener("input", e => {
+  const c = getSelectedClip(); if (!isWatermarkClip(c)) return;
+  const v = Math.max(0, parseFloat(e.target.value) || 0);
+  c.fadeIn = v;
+  document.getElementById("wmClipFadeInVal").textContent = `${v.toFixed(2)}s`;
+  renderPreview();
+});
+document.getElementById("wmClipFadeOutSlider")?.addEventListener("input", e => {
+  const c = getSelectedClip(); if (!isWatermarkClip(c)) return;
+  const v = Math.max(0, parseFloat(e.target.value) || 0);
+  c.fadeOut = v;
+  document.getElementById("wmClipFadeOutVal").textContent = `${v.toFixed(2)}s`;
+  renderPreview();
+});
+document.getElementById("wmClipTrackSelect")?.addEventListener("change", e => {
+  const c = getSelectedClip(); if (!isWatermarkClip(c)) return;
+  const targetIdx = Number(e.target.value) || 0;
+  if (lockedTracks.image[targetIdx]) {
+    e.target.value = String(c.trackIndex ?? 0);
+    return showToast(`Panel ${targetIdx + 1} sedang terkunci!`, true);
+  }
+  pushUndo();
+  c.trackIndex = targetIdx;
+  renderTimeline();
+  renderPreview();
+});
+document.getElementById("wmClipStartInput")?.addEventListener("change", e => {
+  const c = getSelectedClip(); if (!isWatermarkClip(c)) return;
+  pushUndo();
+  c.start = Math.max(0, Number((parseFloat(e.target.value) || 0).toFixed(2)));
+  syncWatermarkInspectorUI(c);
+  renderTimeline();
+  renderPreview();
+});
+document.getElementById("wmClipDurInput")?.addEventListener("change", e => {
+  const c = getSelectedClip(); if (!isWatermarkClip(c)) return;
+  pushUndo();
+  c.duration = Math.max(0.1, Number((parseFloat(e.target.value) || 0.1).toFixed(2)));
+  syncWatermarkInspectorUI(c);
+  renderTimeline();
+  renderPreview();
+});
+document.getElementById("wmClipEndInput")?.addEventListener("change", e => {
+  const c = getSelectedClip(); if (!isWatermarkClip(c)) return;
+  const nextEnd = Math.max((c.start || 0) + 0.1, parseFloat(e.target.value) || 0.1);
+  pushUndo();
+  c.duration = Number((nextEnd - (c.start || 0)).toFixed(2));
+  syncWatermarkInspectorUI(c);
+  renderTimeline();
+  renderPreview();
+});
+document.getElementById("wmSpanFullBtn")?.addEventListener("click", () => {
+  const c = getSelectedClip(); if (!isWatermarkClip(c)) return;
+  pushUndo();
+  const total = Math.max(1, getTotalDuration());
+  c.start = 0;
+  c.duration = Number(total.toFixed(2));
+  syncWatermarkInspectorUI(c);
+  renderTimeline();
+  renderPreview();
+  showToast(`Watermark membentang 0s → ${total.toFixed(1)}s!`);
+});
+document.getElementById("wmSpanUntilOutroBtn")?.addEventListener("click", () => {
+  const c = getSelectedClip(); if (!isWatermarkClip(c)) return;
+  const firstOutro = project.imageClips
+    .filter(x => x.mediaType === "outro")
+    .sort((a, b) => (a.start || 0) - (b.start || 0))[0];
+  if (!firstOutro || firstOutro.start <= 0.1) {
+    return showToast("Belum ada Klip Outro di Timeline.", true);
+  }
+  pushUndo();
+  c.start = 0;
+  c.duration = Number(firstOutro.start.toFixed(2));
+  syncWatermarkInspectorUI(c);
+  renderTimeline();
+  renderPreview();
+  showToast(`Watermark otomatis berhenti sebelum Outro (${c.duration.toFixed(1)}s)!`);
+});
+document.getElementById("dupWmClipBtn")?.addEventListener("click", () => {
+  const c = getSelectedClip(); if (!isWatermarkClip(c)) return;
+  pushUndo();
+  const clone = JSON.parse(JSON.stringify(c));
+  clone.id = uid();
+  clone.start = Number((c.start + c.duration).toFixed(2));
+  project.imageClips.push(clone);
+  selectClip("image", clone.id);
+  syncWatermarkBtn();
+  renderTimeline();
+  renderPreview();
+});
+document.getElementById("deleteWmClipBtn")?.addEventListener("click", () => {
+  deleteSelectedClip();
+  syncWatermarkBtn();
+});
 
 watermarkBtn.addEventListener("click", () => {
   const wm = project.watermark;
@@ -6561,6 +7059,10 @@ if (shutdownServerBtn) {
       return;
     }
     pushUndo();
+    let targetTrack = 0;
+    while (lockedTracks.text[targetTrack]) targetTrack += 1;
+    if (targetTrack >= project.textTrackCount) project.textTrackCount = targetTrack + 1;
+    for (const c of newClips) c.trackIndex = targetTrack;
     if (subReplaceOld.checked) {
       const keptLocked = project.textClips.filter(c => lockedTracks.text[c.trackIndex ?? 0]);
       project.textClips = [...keptLocked, ...newClips].sort((a, b) => a.start - b.start);
@@ -6646,6 +7148,1023 @@ if (shutdownServerBtn) {
     });
     applyGeneratedClips(clips, "Import .SRT");
   });
+})();
+
+// =====================================================================
+// v5.6.0: OUTRO (16:9) & MEMBER OVERLAY (9:16) HYBRID CONTROLLER
+// =====================================================================
+(() => {
+  const engine = window.YoraOutroEngine;
+  if (!engine) return;
+
+  const MEMBERS_LOCAL_KEY = "yora_global_members_v1";
+  const addOutroBtn = document.getElementById("addOutroBtn");
+  const openOutroModalBtn = document.getElementById("openOutroModalBtn");
+  const outroModal = document.getElementById("outroModal");
+  const previewCv = document.getElementById("outroPreviewCanvas");
+  const previewCtx = previewCv ? previewCv.getContext("2d") : null;
+  const playBtn = document.getElementById("outroPreviewPlayBtn");
+  const timeSlider = document.getElementById("outroPreviewSlider");
+  const timeReadout = document.getElementById("outroPreviewTime");
+  const modalWarn = document.getElementById("outroModalWarn");
+  const modalDurBadge = document.getElementById("outroModalDurBadge");
+
+  const SVG_PLAY = '<svg class="ui-ico" viewBox="0 0 24 24"><polygon points="6,4 20,12 6,20" fill="currentColor" stroke="none"/></svg>';
+  const SVG_PAUSE = '<svg class="ui-ico" viewBox="0 0 24 24"><rect x="6" y="4" width="4" height="16" fill="currentColor" stroke="none"/><rect x="14" y="4" width="4" height="16" fill="currentColor" stroke="none"/></svg>';
+
+  let modalClipId = null;
+  let draftMode = "long";
+  let draftConfig = null;
+  let draftMembersText = "";
+  let modalPlaying = false;
+  let modalTime = 1.5;
+  let modalLastTs = 0;
+  let modalRaf = 0;
+
+  function saveMembersLocal(arr) {
+    try {
+      localStorage.setItem(MEMBERS_LOCAL_KEY, JSON.stringify(arr));
+    } catch (_) {}
+  }
+
+  let membersLoaded = false;
+  let outroModalSession = 0;
+
+  async function loadGlobalMembers() {
+    let list = [];
+    let loadedFromDisk = false;
+    try {
+      const res = await fetch("/api/members");
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data.members)) {
+          list = engine.parseMembersList(data.members);
+          loadedFromDisk = true;
+        }
+      }
+    } catch (_) {}
+    if (!loadedFromDisk) {
+      try {
+        const raw = localStorage.getItem(MEMBERS_LOCAL_KEY);
+        if (raw) list = engine.parseMembersList(JSON.parse(raw));
+      } catch (_) {}
+    } else {
+      // Selalu sinkronkan localStorage (termasuk saat sengaja dikosongkan ke []) agar member terhapus tidak muncul lagi
+      saveMembersLocal(list);
+    }
+    membersLoaded = true;
+    project.globalMembers = list;
+    recalcAllOutroDurations();
+    if (selected && isOutroClip(getSelectedClip())) syncInspector();
+    renderPreview();
+  }
+
+  async function persistGlobalMembers(list) {
+    const clean = engine.parseMembersList(list);
+    project.globalMembers = clean;
+    saveMembersLocal(clean);
+    try {
+      const res = await fetch("/api/members", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ members: clean })
+      });
+      if (!res.ok) throw new Error("Gagal menyimpan members.json");
+    } catch (_) {
+      showToast("Daftar member disimpan di browser (server offline).", true, 2400);
+    }
+  }
+
+  function recalcAllOutroDurations() {
+    let changed = false;
+    const members = project.globalMembers || [];
+    for (const c of project.imageClips) {
+      if (!isOutroClip(c)) continue;
+      const mode = c.mediaType === "member_overlay" ? "short" : "long";
+      c.outroConfig = engine.sanitizeConfig(c.outroConfig || {}, mode);
+      const nextDur = Math.max(0.5, Number(engine.getEffectiveDuration(c.outroConfig, members).toFixed(2)));
+      if (Math.abs((Number(c.duration) || 0) - nextDur) >= 0.05) {
+        c.duration = nextDur;
+        changed = true;
+      }
+    }
+    if (changed) {
+      renderTimeline();
+      renderPreview();
+    }
+    return changed;
+  }
+  window.recalcAllOutroDurations = recalcAllOutroDurations;
+
+  function fillFontSelect(sel, selectedVal) {
+    if (!sel) return;
+    const prev = selectedVal || sel.value || "system";
+    sel.innerHTML = "";
+    const builtins = [
+      ["system", "System (Default)"],
+      ["sans", "Sans-Serif"],
+      ["serif", "Serif"],
+      ["rounded", "Rounded"],
+      ["mono", "Monospace"]
+    ];
+    for (const [val, label] of builtins) {
+      const opt = document.createElement("option");
+      opt.value = val;
+      opt.textContent = label;
+      sel.appendChild(opt);
+    }
+    if (Array.isArray(customFonts) && customFonts.length > 0) {
+      const grp = document.createElement("optgroup");
+      grp.label = "Font Lokal (fonts/)";
+      for (const f of customFonts) {
+        const opt = document.createElement("option");
+        opt.value = f.name;
+        opt.textContent = f.name;
+        grp.appendChild(opt);
+      }
+      sel.appendChild(grp);
+    }
+    const exists = Array.from(sel.options).some(o => o.value === prev);
+    sel.value = exists ? prev : "system";
+  }
+
+  function syncOutroFontSelects() {
+    fillFontSelect(document.getElementById("omLongFontSelect"), draftConfig?.fontFamily || "system");
+    fillFontSelect(document.getElementById("omShortsFontSelect"), draftConfig?.fontFamily || "system");
+  }
+  window.syncOutroFontSelects = syncOutroFontSelects;
+
+  function addOutroOrMemberClip() {
+    const isShort = project.width < project.height;
+    pushUndo();
+    const EPS = 0.02;
+
+    if (isShort) {
+      const cfg = engine.sanitizeConfig({}, "short");
+      const dur = Math.max(2.5, Number(engine.getEffectiveDuration(cfg, project.globalMembers).toFixed(2)));
+      const start = Number(Math.max(0, currentTime).toFixed(2));
+      const end = start + dur;
+      // Taruh otomatis di layer atas panel manga agar langsung transparan overlay di atas panel
+      let trackIdx = Math.max(1, project.imageTrackCount - 1);
+      const hasOverlap = (ti) => project.imageClips.some(x =>
+        (x.trackIndex ?? 0) === ti && x.start < end - EPS && (x.start + x.duration) > start + EPS
+      );
+      while (hasOverlap(trackIdx) || Boolean(lockedTracks.image[trackIdx])) trackIdx += 1;
+      if (trackIdx >= project.imageTrackCount) project.imageTrackCount = trackIdx + 1;
+
+      const clip = {
+        id: uid(),
+        mediaType: "member_overlay",
+        name: "Member Overlay",
+        url: "",
+        trackIndex: trackIdx,
+        start,
+        duration: dur,
+        outroConfig: cfg
+      };
+      project.imageClips.push(clip);
+      selectClip("image", clip.id);
+      renderTimeline();
+      renderPreview();
+      showToast(`Member Overlay ditambahkan di Panel ${trackIdx + 1} (${dur.toFixed(1)}s).`);
+      return;
+    }
+
+    // 16:9 Outro: tempel otomatis di ujung belakang timeline
+    const cfg = engine.sanitizeConfig({}, "long");
+    const dur = Math.max(4, Number(engine.getEffectiveDuration(cfg, project.globalMembers).toFixed(2)));
+    const lastEnd = project.imageClips.reduce((m, x) => Math.max(m, (x.start || 0) + (x.duration || 0)), 0);
+    const start = Number(Math.max(0, lastEnd).toFixed(2));
+    let trackIdx = 0;
+    while (Boolean(lockedTracks.image[trackIdx])) trackIdx += 1;
+    if (trackIdx >= project.imageTrackCount) project.imageTrackCount = trackIdx + 1;
+
+    const clip = {
+      id: uid(),
+      mediaType: "outro",
+      name: "Outro 16:9",
+      url: "",
+      trackIndex: trackIdx,
+      start,
+      duration: dur,
+      outroConfig: cfg
+    };
+    project.imageClips.push(clip);
+    preloadOutroClipAssets(clip);
+    currentTime = Number((start + Math.min(2.0, dur * 0.25)).toFixed(2));
+    selectClip("image", clip.id);
+    renderTimeline();
+    renderPreview();
+    showToast(`Klip Outro 16:9 ditambahkan di akhir (${dur.toFixed(1)}s).`);
+  }
+
+  if (addOutroBtn) addOutroBtn.addEventListener("click", addOutroOrMemberClip);
+
+  // --- Slim Inspector Sync & Quick Controls ---
+  function syncOutroInspectorUI(clip) {
+    if (!clip || !isOutroClip(clip)) return;
+    const isShort = clip.mediaType === "member_overlay";
+    const cfg = engine.sanitizeConfig(clip.outroConfig || {}, isShort ? "short" : "long");
+    clip.outroConfig = cfg;
+    const members = project.globalMembers || [];
+    const isAuto = engine.isAutoDurationActive(cfg);
+
+    const titleEl = document.getElementById("outroInspTitle");
+    if (titleEl) {
+      const span = titleEl.querySelector("span");
+      if (span) span.textContent = isShort ? "Member Overlay 9:16" : "Outro 16:9";
+    }
+    const badgeEl = document.getElementById("outroInspBadge");
+    if (badgeEl) badgeEl.textContent = isAuto ? "Auto-Durasi" : "Manual";
+
+    const memCountEl = document.getElementById("outroInspMemberCount");
+    if (memCountEl) memCountEl.textContent = `${members.length} nama`;
+
+    const durValEl = document.getElementById("outroInspDurVal");
+    if (durValEl) durValEl.textContent = `${Number(clip.duration || 0).toFixed(1)} dtk`;
+
+    const warnEl = document.getElementById("outroInspWarn");
+    if (warnEl) {
+      if (members.length === 0) {
+        warnEl.textContent = "Daftar member masih kosong. Klik Atur Outro & Member untuk isi nama.";
+        warnEl.hidden = false;
+      } else {
+        warnEl.hidden = true;
+      }
+    }
+
+    const qSel = document.getElementById("outroQuickStyleSelect");
+    const qLbl = document.getElementById("outroQuickStyleLbl");
+    if (qSel && qLbl) {
+      qSel.innerHTML = "";
+      if (isShort) {
+        qLbl.textContent = "Gaya";
+        [["ticker", "Ticker (2-Phase)"], ["slot", "Mini Slot Roll"], ["floating", "Floating Credits"]].forEach(([v, t]) => {
+          const o = document.createElement("option"); o.value = v; o.textContent = t; qSel.appendChild(o);
+        });
+        qSel.value = cfg.shortsStyle;
+      } else {
+        qLbl.textContent = "Layout";
+        [["static1", "1 Kolom"], ["static2", "2 Kolom"], ["scroll", "Credit Scroll"]].forEach(([v, t]) => {
+          const o = document.createElement("option"); o.value = v; o.textContent = t; qSel.appendChild(o);
+        });
+        qSel.value = cfg.listMode;
+      }
+    }
+
+    const longBox = document.getElementById("outroQuickLongBox");
+    const shortBox = document.getElementById("outroQuickShortsBox");
+    if (longBox) longBox.hidden = isShort;
+    if (shortBox) shortBox.hidden = !isShort;
+
+    if (isShort) {
+      document.getElementById("outroQuickXSlider").value = cfg.shortsX;
+      document.getElementById("outroQuickXVal").textContent = `${Math.round(cfg.shortsX * 10) / 10}%`;
+      document.getElementById("outroQuickYSlider").value = cfg.shortsY;
+      document.getElementById("outroQuickYVal").textContent = `${Math.round(cfg.shortsY * 10) / 10}%`;
+      document.getElementById("outroQuickScaleSlider").value = cfg.shortsScale;
+      document.getElementById("outroQuickScaleVal").textContent = `${cfg.shortsScale}%`;
+    } else {
+      document.getElementById("outroQuickGuideChk").checked = cfg.guide !== "off";
+    }
+
+    const trackSel = document.getElementById("outroTrackSelect");
+    if (trackSel) {
+      trackSel.innerHTML = "";
+      for (let i = project.imageTrackCount - 1; i >= 0; i--) {
+        const o = document.createElement("option");
+        o.value = String(i);
+        o.textContent = i === 0 ? "Panel 1 (Bawah / Utama)" : `Panel ${i + 1} (Atas / Overlay)`;
+        trackSel.appendChild(o);
+      }
+      trackSel.value = String(clip.trackIndex ?? 0);
+    }
+    const startInp = document.getElementById("outroStartInput");
+    const durRo = document.getElementById("outroDurReadonly");
+    if (startInp) startInp.value = Number(clip.start || 0).toFixed(2);
+    if (durRo) durRo.value = Number(clip.duration || 0).toFixed(1);
+  }
+  window.syncOutroInspectorUI = syncOutroInspectorUI;
+
+  document.getElementById("outroQuickStyleSelect")?.addEventListener("change", e => {
+    const clip = getSelectedClip();
+    if (!clip || !isOutroClip(clip)) return;
+    pushUndo();
+    if (clip.mediaType === "member_overlay") {
+      clip.outroConfig.shortsStyle = e.target.value;
+    } else {
+      clip.outroConfig.listMode = e.target.value;
+    }
+    clip.duration = Math.max(0.5, Number(engine.getEffectiveDuration(clip.outroConfig, project.globalMembers).toFixed(2)));
+    syncOutroInspectorUI(clip);
+    renderTimeline();
+    renderPreview();
+  });
+
+  document.getElementById("outroQuickGuideChk")?.addEventListener("change", e => {
+    const clip = getSelectedClip();
+    if (!clip || clip.mediaType !== "outro") return;
+    clip.outroConfig.guide = e.target.checked ? "1" : "off";
+    drawPreviewOverlay();
+  });
+
+  const bindQuickSlider = (id, key, valId, fmt) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.addEventListener("input", () => {
+      const clip = getSelectedClip();
+      if (!clip || clip.mediaType !== "member_overlay") return;
+      const v = parseFloat(el.value);
+      clip.outroConfig[key] = v;
+      const ve = document.getElementById(valId);
+      if (ve) ve.textContent = fmt(v);
+      renderPreview();
+    });
+  };
+  bindQuickSlider("outroQuickXSlider", "shortsX", "outroQuickXVal", v => `${Math.round(v * 10) / 10}%`);
+  bindQuickSlider("outroQuickYSlider", "shortsY", "outroQuickYVal", v => `${Math.round(v * 10) / 10}%`);
+  bindQuickSlider("outroQuickScaleSlider", "shortsScale", "outroQuickScaleVal", v => `${Math.round(v)}%`);
+
+  document.getElementById("outroTrackSelect")?.addEventListener("change", e => {
+    const clip = getSelectedClip();
+    if (!clip || !isOutroClip(clip)) return;
+    const targetIdx = Number(e.target.value) || 0;
+    if (lockedTracks.image[targetIdx]) {
+      e.target.value = String(clip.trackIndex ?? 0);
+      return showToast(`Panel ${targetIdx + 1} sedang terkunci!`, true);
+    }
+    pushUndo();
+    clip.trackIndex = targetIdx;
+    renderTimeline();
+    renderPreview();
+  });
+  document.getElementById("outroStartInput")?.addEventListener("change", e => {
+    const clip = getSelectedClip();
+    if (!clip || !isOutroClip(clip)) return;
+    pushUndo();
+    clip.start = Math.max(0, Number((parseFloat(e.target.value) || 0).toFixed(2)));
+    renderTimeline();
+    renderPreview();
+  });
+  document.getElementById("dupOutroClipBtn")?.addEventListener("click", () => {
+    const clip = getSelectedClip();
+    if (!clip || !isOutroClip(clip)) return;
+    pushUndo();
+    const clone = JSON.parse(JSON.stringify(clip));
+    clone.id = uid();
+    clone.start = Number((clip.start + clip.duration).toFixed(2));
+    project.imageClips.push(clone);
+    selectClip("image", clone.id);
+    renderTimeline();
+    renderPreview();
+    showToast("Klip diduplikat!");
+  });
+  document.getElementById("deleteOutroClipBtn")?.addEventListener("click", deleteSelectedClip);
+
+  // --- Modal Editor Logic ---
+  function getActiveTabPane(tab) {
+    const map = {
+      bg: "outroPaneBg",
+      overlay: "outroPaneOverlay",
+      member: "outroPaneMember",
+      frame: "outroPaneFrame",
+      pos: "outroPanePos"
+    };
+    return document.getElementById(map[tab]);
+  }
+
+  function activateOutroTab(tabName) {
+    document.querySelectorAll("#outroModalTabs .sub-tab-btn").forEach(btn => {
+      btn.classList.toggle("active", btn.dataset.outrotab === tabName);
+    });
+    ["bg", "overlay", "member", "frame", "pos"].forEach(k => {
+      const pane = getActiveTabPane(k);
+      if (pane) pane.hidden = k !== tabName;
+    });
+  }
+
+  document.querySelectorAll("#outroModalTabs .sub-tab-btn").forEach(btn => {
+    btn.addEventListener("click", () => activateOutroTab(btn.dataset.outrotab));
+  });
+
+  function setChipGroupActive(containerId, attr, val) {
+    const el = document.getElementById(containerId);
+    if (!el) return;
+    el.querySelectorAll(".outro-chip").forEach(b => {
+      b.classList.toggle("active", String(b.dataset[attr]) === String(val));
+    });
+  }
+
+  function refreshModalWarningsAndDur() {
+    if (!draftConfig) return;
+    const members = engine.parseMembersList(draftMembersText);
+    const effDur = engine.getEffectiveDuration(draftConfig, members, previewCtx);
+    const isAuto = engine.isAutoDurationActive(draftConfig);
+    if (modalDurBadge) {
+      modalDurBadge.textContent = `${isAuto ? "Auto-Durasi" : "Durasi"}: ${effDur.toFixed(1)} dtk`;
+    }
+    const memBadge = document.getElementById("omMemberCountBadge");
+    if (memBadge) memBadge.textContent = `${members.length} member`;
+    if (timeSlider) {
+      timeSlider.max = String(effDur);
+      if (modalTime > effDur) modalTime = 0;
+      timeSlider.value = String(modalTime.toFixed(2));
+    }
+    if (timeReadout) timeReadout.textContent = `${modalTime.toFixed(1).padStart(4, "0")}s / ${effDur.toFixed(1)}s`;
+
+    const manualRow = document.getElementById("omManualDurRow");
+    const autoHint = document.getElementById("omAutoDurHint");
+    if (draftMode === "long") {
+      if (manualRow) manualRow.hidden = isAuto;
+      if (autoHint) autoHint.hidden = !isAuto;
+    }
+
+    const warn = engine.checkOutroWarnings(draftConfig, members, previewCtx, 1920, 1080);
+    if (modalWarn) {
+      modalWarn.hidden = !warn.message;
+      modalWarn.textContent = warn.message;
+    }
+  }
+
+  function renderModalPreview() {
+    if (!draftConfig || !previewCv || !previewCtx) return;
+    const W = previewCv.width;
+    const H = previewCv.height;
+    previewCtx.save();
+    previewCtx.setTransform(1, 0, 0, 1, 0, 0);
+    previewCtx.clearRect(0, 0, W, H);
+    const members = engine.parseMembersList(draftMembersText);
+
+    if (draftMode === "short") {
+      // Backdrop gelap agar keterbacaan overlay terlihat jelas di modal
+      previewCtx.fillStyle = "#121418";
+      previewCtx.fillRect(0, 0, W, H);
+      const grad = previewCtx.createRadialGradient(W * 0.5, H * 0.4, 20, W * 0.5, H * 0.4, H * 0.55);
+      grad.addColorStop(0, "rgba(42, 47, 59, 0.55)");
+      grad.addColorStop(1, "rgba(18, 20, 24, 0.95)");
+      previewCtx.fillStyle = grad;
+      previewCtx.fillRect(0, 0, W, H);
+
+      engine.renderMemberOverlayFrame(previewCtx, W, H, modalTime, draftConfig, members);
+      const b = engine.getShortsOverlayBounds(draftConfig, W, H);
+      previewCtx.strokeStyle = "rgba(98, 196, 245, 0.55)";
+      previewCtx.setLineDash([5, 4]);
+      previewCtx.lineWidth = 1.5;
+      previewCtx.strokeRect(b.x - 2, b.y - 2, b.w + 4, b.h + 4);
+      previewCtx.setLineDash([]);
+    } else {
+      const bgUrl = draftConfig.bgType === "custom" && draftConfig.bgUrl
+        ? draftConfig.bgUrl
+        : engine.DEFAULT_BG_URL;
+      let bgImg = draftConfig.bgType === "solid" ? null : imageCache.get(bgUrl);
+      if (draftConfig.bgType !== "solid" && !bgImg) {
+        bgImg = preloadImage(bgUrl);
+        if (bgImg && !bgImg.complete) {
+          bgImg.addEventListener("load", () => { if (!outroModal.hidden) renderModalPreview(); }, { once: true });
+        }
+      }
+      engine.renderOutroFrame(previewCtx, W, H, modalTime, draftConfig, members, bgImg, bgUrl);
+      if (draftConfig.guide !== "off") {
+        engine.drawEndScreenGuide(previewCtx, W, H, draftConfig.guide);
+      }
+    }
+    previewCtx.restore();
+  }
+
+  function startModalLoop() {
+    stopModalLoop();
+    modalPlaying = true;
+    modalLastTs = 0;
+    if (playBtn) playBtn.innerHTML = SVG_PAUSE;
+    const tick = (ts) => {
+      if (!modalPlaying || !outroModal || outroModal.hidden) return;
+      if (!modalLastTs) modalLastTs = ts;
+      const dt = Math.min(0.1, (ts - modalLastTs) / 1000);
+      modalLastTs = ts;
+      const effDur = engine.getEffectiveDuration(draftConfig, engine.parseMembersList(draftMembersText), previewCtx);
+      modalTime += dt;
+      if (modalTime > effDur) modalTime = 0;
+      if (timeSlider) timeSlider.value = String(modalTime.toFixed(2));
+      if (timeReadout) timeReadout.textContent = `${modalTime.toFixed(1).padStart(4, "0")}s / ${effDur.toFixed(1)}s`;
+      renderModalPreview();
+      modalRaf = requestAnimationFrame(tick);
+    };
+    modalRaf = requestAnimationFrame(tick);
+  }
+
+  function stopModalLoop() {
+    modalPlaying = false;
+    if (modalRaf) {
+      cancelAnimationFrame(modalRaf);
+      modalRaf = 0;
+    }
+    if (playBtn) playBtn.innerHTML = SVG_PLAY;
+  }
+
+  function syncModalControls() {
+    const c = draftConfig;
+    const isShort = draftMode === "short";
+    document.getElementById("outroModalTitle").textContent = isShort ? "Atur Member Overlay (9:16)" : "Atur Outro Membership (16:9)";
+    document.querySelector('[data-outrotab="bg"]').hidden = isShort;
+    document.querySelector('[data-outrotab="frame"]').hidden = isShort;
+    document.querySelector('[data-outrotab="overlay"]').hidden = !isShort;
+    document.querySelector('[data-outrotab="pos"]').hidden = !isShort;
+    document.getElementById("omLongTextSection").hidden = isShort;
+
+    document.getElementById("omMembersText").value = draftMembersText;
+    syncOutroFontSelects();
+
+    if (isShort) {
+      previewCv.width = 540;
+      previewCv.height = 960;
+      setChipGroupActive("outroShortsStyleChips", "sstyle", c.shortsStyle);
+      document.getElementById("omOptTicker").hidden = c.shortsStyle !== "ticker";
+      document.getElementById("omOptSlot").hidden = c.shortsStyle !== "slot";
+      document.getElementById("omOptFloating").hidden = c.shortsStyle !== "floating";
+      document.getElementById("omShortsAccent").value = c.shortsAccent;
+      document.getElementById("omShortsBullet").value = c.bullet;
+      setChipGroupActive("omTickerWidthChips", "twidth", c.shortsTickerWidth);
+      document.getElementById("omTickerIntro").value = c.shortsTickerIntro;
+      document.getElementById("omTickerBadge").value = c.shortsTickerBadge;
+      document.getElementById("omTickerSpeed").value = c.shortsTickerSpeed;
+      document.getElementById("omTickerSpeedVal").textContent = String(c.shortsTickerSpeed);
+      document.getElementById("omSlotTitle").value = c.shortsSlotTitle;
+      document.getElementById("omSlotIntro").value = c.shortsSlotIntro;
+      document.getElementById("omSlotDur").value = c.shortsSlotDur;
+      document.getElementById("omSlotDurVal").textContent = `${c.shortsSlotDur.toFixed(1)}s`;
+      document.getElementById("omFloatTitle").value = c.shortsFloatTitle;
+      setChipGroupActive("omFloatCountChips", "fcount", c.shortsFloatCount);
+      document.getElementById("omFloatDur").value = c.shortsFloatDur;
+      document.getElementById("omFloatDurVal").textContent = `${c.shortsFloatDur.toFixed(1)}s`;
+      document.getElementById("omShortsX").value = c.shortsX;
+      document.getElementById("omShortsXVal").textContent = `${Math.round(c.shortsX * 10) / 10}%`;
+      document.getElementById("omShortsY").value = c.shortsY;
+      document.getElementById("omShortsYVal").textContent = `${Math.round(c.shortsY * 10) / 10}%`;
+      document.getElementById("omShortsScale").value = c.shortsScale;
+      document.getElementById("omShortsScaleVal").textContent = `${c.shortsScale}%`;
+      previewCv.classList.add("is-draggable");
+    } else {
+      previewCv.width = 960;
+      previewCv.height = 540;
+      setChipGroupActive("outroBgTypeChips", "bgtype", c.bgType);
+      const bgLbl = document.getElementById("outroBgNameLbl");
+      if (bgLbl) {
+        if (c.bgType === "custom" && c.bgName) {
+          bgLbl.textContent = `Latar aktif: ${c.bgName}`;
+          bgLbl.hidden = false;
+        } else {
+          bgLbl.hidden = true;
+        }
+      }
+      document.getElementById("omBlur").value = c.blur;
+      document.getElementById("omBlurVal").textContent = `${c.blur}px`;
+      document.getElementById("omDim").value = c.dim;
+      document.getElementById("omDimVal").textContent = `${c.dim}%`;
+      document.getElementById("omScrim").value = c.scrim;
+      document.getElementById("omScrimVal").textContent = `${c.scrim}%`;
+      document.getElementById("omTint").value = c.tint;
+      document.getElementById("omTintVal").textContent = `${c.tint}%`;
+      document.getElementById("omZoom").value = c.zoom;
+      document.getElementById("omZoomVal").textContent = `${c.zoom}%`;
+      document.getElementById("omPanX").value = c.panX;
+      document.getElementById("omPanXVal").textContent = `${c.panX}%`;
+      document.getElementById("omPanY").value = c.panY;
+      document.getElementById("omPanYVal").textContent = `${c.panY}%`;
+      document.getElementById("omKenBurns").checked = Boolean(c.kenBurns);
+      document.getElementById("omDuration").value = c.duration;
+      document.getElementById("omDurationVal").textContent = `${c.duration}s`;
+      document.getElementById("omFade").value = c.fade;
+      document.getElementById("omFadeVal").textContent = `${c.fade.toFixed(1)}s`;
+      document.getElementById("omFadeColor").value = c.fadeColor;
+      document.getElementById("omFadeEase").checked = Boolean(c.fadeEase);
+
+      setChipGroupActive("omListModeChips", "lmode", c.listMode);
+      document.getElementById("omFontSize").value = c.fontSize;
+      document.getElementById("omFontSizeVal").textContent = `${c.fontSize}px`;
+      document.getElementById("omAutoFit").checked = Boolean(c.autoFit);
+      document.getElementById("omScrollSpeedRow").hidden = c.listMode !== "scroll";
+      document.getElementById("omScrollSpeed").value = c.scrollSpeed;
+      document.getElementById("omScrollSpeedVal").textContent = String(c.scrollSpeed);
+      document.getElementById("omTextAnim").value = c.textAnim;
+      document.getElementById("omTextAlign").value = c.textAlign;
+      document.getElementById("omLongBullet").value = c.bullet;
+      document.getElementById("omShowEyebrow").checked = Boolean(c.showEyebrow);
+      document.getElementById("omEyebrow").value = c.eyebrow;
+      document.getElementById("omShowHeading").checked = Boolean(c.showHeading);
+      document.getElementById("omHeading").value = c.heading;
+      document.getElementById("omShowDivider").checked = Boolean(c.showDivider);
+      document.getElementById("omShowFooter").checked = Boolean(c.showFooter);
+      document.getElementById("omFooter").value = c.footer;
+
+      setChipGroupActive("omBorderStyleChips", "bstyle", c.borderStyle);
+      document.getElementById("omFxAlpha").value = c.fxAlpha;
+      document.getElementById("omFxAlphaVal").textContent = `${c.fxAlpha}%`;
+      document.getElementById("omFxSpeed").value = c.fxSpeed;
+      document.getElementById("omFxSpeedVal").textContent = `${c.fxSpeed.toFixed(1)}x`;
+      document.getElementById("omFxInset").value = c.fxInset;
+      document.getElementById("omFxInsetVal").textContent = `${c.fxInset}px`;
+      document.getElementById("omFxColor").value = c.fxColor;
+      setChipGroupActive("omGuideChips", "guide", c.guide);
+      previewCv.classList.toggle("is-draggable", c.bgType !== "solid" && c.zoom > 100);
+    }
+    refreshModalWarningsAndDur();
+    renderModalPreview();
+  }
+
+  function openOutroModal() {
+    const clip = getSelectedClip();
+    if (!clip || !isOutroClip(clip) || !outroModal) return;
+    if (!membersLoaded) {
+      return showToast("Sebentar, masih memuat daftar member dari PC...", false, 1500);
+    }
+    pausePlayback();
+    outroModalSession += 1;
+    modalClipId = clip.id;
+    draftMode = clip.mediaType === "member_overlay" ? "short" : "long";
+    draftConfig = engine.sanitizeConfig(JSON.parse(JSON.stringify(clip.outroConfig || {})), draftMode);
+    draftMembersText = (project.globalMembers || []).join("\n");
+    modalTime = Math.min(2.0, Math.max(0, currentTime - clip.start));
+    document.getElementById("outroAssetPicker").hidden = true;
+    outroModal.hidden = false;
+    syncModalControls();
+    activateOutroTab(draftMode === "short" ? "overlay" : "bg");
+    startModalLoop();
+  }
+
+  function closeOutroModal() {
+    outroModalSession += 1;
+    stopModalLoop();
+    if (outroModal) outroModal.hidden = true;
+    modalClipId = null;
+    draftConfig = null;
+  }
+  window.closeOutroModal = closeOutroModal;
+
+  if (openOutroModalBtn) openOutroModalBtn.addEventListener("click", openOutroModal);
+  document.getElementById("outroModalCloseBtn")?.addEventListener("click", closeOutroModal);
+  document.getElementById("outroModalCancelBtn")?.addEventListener("click", closeOutroModal);
+  outroModal?.addEventListener("click", e => {
+    if (e.target === outroModal) closeOutroModal();
+  });
+
+  if (playBtn) {
+    playBtn.addEventListener("click", () => {
+      if (modalPlaying) stopModalLoop(); else startModalLoop();
+    });
+  }
+  if (timeSlider) {
+    timeSlider.addEventListener("input", () => {
+      stopModalLoop();
+      modalTime = parseFloat(timeSlider.value) || 0;
+      refreshModalWarningsAndDur();
+      renderModalPreview();
+    });
+  }
+
+  // Drag langsung di mini-preview modal (Shorts X/Y atau Pan BG 16:9)
+  if (previewCv) {
+    previewCv.addEventListener("mousedown", e => {
+      if (!draftConfig) return;
+      const rect = previewCv.getBoundingClientRect();
+      const sx = previewCv.width / Math.max(1, rect.width);
+      const sy = previewCv.height / Math.max(1, rect.height);
+      const startX = e.clientX;
+      const startY = e.clientY;
+      if (draftMode === "short") {
+        const origX = draftConfig.shortsX;
+        const origY = draftConfig.shortsY;
+        previewCv.classList.add("is-dragging");
+        const onMove = mv => {
+          draftConfig.shortsX = Math.max(0, Math.min(100, Number((origX + (((mv.clientX - startX) * sx) / previewCv.width) * 100).toFixed(1))));
+          draftConfig.shortsY = Math.max(0, Math.min(100, Number((origY + (((mv.clientY - startY) * sy) / previewCv.height) * 100).toFixed(1))));
+          document.getElementById("omShortsX").value = draftConfig.shortsX;
+          document.getElementById("omShortsXVal").textContent = `${draftConfig.shortsX}%`;
+          document.getElementById("omShortsY").value = draftConfig.shortsY;
+          document.getElementById("omShortsYVal").textContent = `${draftConfig.shortsY}%`;
+          renderModalPreview();
+        };
+        const onUp = () => {
+          previewCv.classList.remove("is-dragging");
+          window.removeEventListener("mousemove", onMove);
+          window.removeEventListener("mouseup", onUp);
+        };
+        window.addEventListener("mousemove", onMove);
+        window.addEventListener("mouseup", onUp);
+      } else if (draftConfig.bgType !== "solid" && draftConfig.zoom > 100) {
+        const origPX = draftConfig.panX;
+        const origPY = draftConfig.panY;
+        previewCv.classList.add("is-dragging");
+        const onMove = mv => {
+          draftConfig.panX = Math.max(-100, Math.min(100, Math.round(origPX + ((mv.clientX - startX) / Math.max(1, rect.width)) * 200)));
+          draftConfig.panY = Math.max(-100, Math.min(100, Math.round(origPY + ((mv.clientY - startY) / Math.max(1, rect.height)) * 200)));
+          document.getElementById("omPanX").value = draftConfig.panX;
+          document.getElementById("omPanXVal").textContent = `${draftConfig.panX}%`;
+          document.getElementById("omPanY").value = draftConfig.panY;
+          document.getElementById("omPanYVal").textContent = `${draftConfig.panY}%`;
+          renderModalPreview();
+        };
+        const onUp = () => {
+          previewCv.classList.remove("is-dragging");
+          window.removeEventListener("mousemove", onMove);
+          window.removeEventListener("mouseup", onUp);
+        };
+        window.addEventListener("mousemove", onMove);
+        window.addEventListener("mouseup", onUp);
+      }
+    });
+  }
+
+  // Helper bindings for modal sliders / inputs / chips
+  const bindSlider = (id, key, valId, fmt, isFloat = false) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.addEventListener("input", () => {
+      if (!draftConfig) return;
+      const v = isFloat ? parseFloat(el.value) : Number(el.value);
+      draftConfig[key] = v;
+      const ve = document.getElementById(valId);
+      if (ve) ve.textContent = fmt(v);
+      if (key === "zoom") previewCv.classList.toggle("is-draggable", draftMode === "long" && draftConfig.bgType !== "solid" && v > 100);
+      refreshModalWarningsAndDur();
+      renderModalPreview();
+    });
+  };
+  bindSlider("omBlur", "blur", "omBlurVal", v => `${v}px`, true);
+  bindSlider("omDim", "dim", "omDimVal", v => `${v}%`);
+  bindSlider("omScrim", "scrim", "omScrimVal", v => `${v}%`);
+  bindSlider("omTint", "tint", "omTintVal", v => `${v}%`);
+  bindSlider("omZoom", "zoom", "omZoomVal", v => `${v}%`);
+  bindSlider("omPanX", "panX", "omPanXVal", v => `${v}%`);
+  bindSlider("omPanY", "panY", "omPanYVal", v => `${v}%`);
+  bindSlider("omDuration", "duration", "omDurationVal", v => `${v}s`);
+  bindSlider("omFade", "fade", "omFadeVal", v => `${v.toFixed(1)}s`, true);
+  bindSlider("omFontSize", "fontSize", "omFontSizeVal", v => `${v}px`);
+  bindSlider("omScrollSpeed", "scrollSpeed", "omScrollSpeedVal", v => String(v));
+  bindSlider("omFxAlpha", "fxAlpha", "omFxAlphaVal", v => `${v}%`);
+  bindSlider("omFxSpeed", "fxSpeed", "omFxSpeedVal", v => `${v.toFixed(1)}x`, true);
+  bindSlider("omFxInset", "fxInset", "omFxInsetVal", v => `${v}px`);
+  bindSlider("omTickerSpeed", "shortsTickerSpeed", "omTickerSpeedVal", v => String(v));
+  bindSlider("omSlotDur", "shortsSlotDur", "omSlotDurVal", v => `${v.toFixed(1)}s`, true);
+  bindSlider("omFloatDur", "shortsFloatDur", "omFloatDurVal", v => `${v.toFixed(1)}s`, true);
+  bindSlider("omShortsX", "shortsX", "omShortsXVal", v => `${Math.round(v * 10) / 10}%`, true);
+  bindSlider("omShortsY", "shortsY", "omShortsYVal", v => `${Math.round(v * 10) / 10}%`, true);
+  bindSlider("omShortsScale", "shortsScale", "omShortsScaleVal", v => `${v}%`);
+
+  const bindCheck = (id, key) => {
+    document.getElementById(id)?.addEventListener("change", e => {
+      if (!draftConfig) return;
+      draftConfig[key] = e.target.checked;
+      refreshModalWarningsAndDur();
+      renderModalPreview();
+    });
+  };
+  bindCheck("omKenBurns", "kenBurns");
+  bindCheck("omFadeEase", "fadeEase");
+  bindCheck("omAutoFit", "autoFit");
+  bindCheck("omShowEyebrow", "showEyebrow");
+  bindCheck("omShowHeading", "showHeading");
+  bindCheck("omShowDivider", "showDivider");
+  bindCheck("omShowFooter", "showFooter");
+
+  const bindInput = (id, key) => {
+    document.getElementById(id)?.addEventListener("input", e => {
+      if (!draftConfig) return;
+      draftConfig[key] = e.target.value;
+      refreshModalWarningsAndDur();
+      renderModalPreview();
+    });
+  };
+  bindInput("omFadeColor", "fadeColor");
+  bindInput("omTextAnim", "textAnim");
+  bindInput("omTextAlign", "textAlign");
+  bindInput("omLongBullet", "bullet");
+  bindInput("omShortsBullet", "bullet");
+  bindInput("omEyebrow", "eyebrow");
+  bindInput("omHeading", "heading");
+  bindInput("omFooter", "footer");
+  bindInput("omFxColor", "fxColor");
+  bindInput("omShortsAccent", "shortsAccent");
+  bindInput("omTickerIntro", "shortsTickerIntro");
+  bindInput("omTickerBadge", "shortsTickerBadge");
+  bindInput("omSlotTitle", "shortsSlotTitle");
+  bindInput("omSlotIntro", "shortsSlotIntro");
+  bindInput("omFloatTitle", "shortsFloatTitle");
+  bindInput("omLongFontSelect", "fontFamily");
+  bindInput("omShortsFontSelect", "fontFamily");
+
+  const bindChips = (containerId, attr, key, cast = null, after = null) => {
+    const el = document.getElementById(containerId);
+    if (!el) return;
+    el.querySelectorAll(".outro-chip").forEach(btn => {
+      btn.addEventListener("click", () => {
+        if (!draftConfig) return;
+        const val = cast ? cast(btn.dataset[attr]) : btn.dataset[attr];
+        draftConfig[key] = val;
+        setChipGroupActive(containerId, attr, val);
+        if (after) after(val);
+        refreshModalWarningsAndDur();
+        renderModalPreview();
+      });
+    });
+  };
+  bindChips("outroBgTypeChips", "bgtype", "bgType", null, val => {
+    if (val === "custom" && !draftConfig.bgUrl) document.getElementById("outroPickAssetBtn")?.click();
+    previewCv.classList.toggle("is-draggable", val !== "solid" && draftConfig.zoom > 100);
+  });
+  bindChips("omListModeChips", "lmode", "listMode", null, val => {
+    document.getElementById("omScrollSpeedRow").hidden = val !== "scroll";
+  });
+  bindChips("omBorderStyleChips", "bstyle", "borderStyle");
+  bindChips("omGuideChips", "guide", "guide");
+  bindChips("outroShortsStyleChips", "sstyle", "shortsStyle", null, val => {
+    document.getElementById("omOptTicker").hidden = val !== "ticker";
+    document.getElementById("omOptSlot").hidden = val !== "slot";
+    document.getElementById("omOptFloating").hidden = val !== "floating";
+  });
+  bindChips("omTickerWidthChips", "twidth", "shortsTickerWidth");
+  bindChips("omFloatCountChips", "fcount", "shortsFloatCount", v => Number(v));
+
+  document.querySelectorAll("#outroPanePos [data-spos]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      if (!draftConfig) return;
+      const [px, py] = btn.dataset.spos.split(",").map(Number);
+      draftConfig.shortsX = px;
+      draftConfig.shortsY = py;
+      document.getElementById("omShortsX").value = px;
+      document.getElementById("omShortsXVal").textContent = `${px}%`;
+      document.getElementById("omShortsY").value = py;
+      document.getElementById("omShortsYVal").textContent = `${py}%`;
+      renderModalPreview();
+    });
+  });
+
+  // Upload Custom Background -> media/ via /api/upload-media
+  document.getElementById("outroBgFileInput")?.addEventListener("change", async e => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file || !draftConfig) return;
+    try {
+      const res = await fetch(`/api/upload-media?name=${encodeURIComponent(file.name)}`, {
+        method: "POST",
+        body: file
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Gagal upload background.");
+      draftConfig.bgType = "custom";
+      draftConfig.bgUrl = data.url;
+      draftConfig.bgName = data.displayName || file.name;
+      setChipGroupActive("outroBgTypeChips", "bgtype", "custom");
+      const bgLbl = document.getElementById("outroBgNameLbl");
+      if (bgLbl) { bgLbl.textContent = `Latar aktif: ${draftConfig.bgName}`; bgLbl.hidden = false; }
+      const img = preloadImage(data.url);
+      if (img) img.addEventListener("load", () => renderModalPreview(), { once: true });
+      renderModalPreview();
+      showToast("Background outro berhasil diupload!");
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  });
+
+  // Quick-pick Background dari Aset Manga di folder aktif (HD otomatis diprioritaskan)
+  document.getElementById("outroPickAssetBtn")?.addEventListener("click", () => {
+    const picker = document.getElementById("outroAssetPicker");
+    if (!picker) return;
+    if (!picker.hidden) { picker.hidden = true; return; }
+    picker.innerHTML = "";
+    const items = Array.isArray(latestFolderItems) ? latestFolderItems : [];
+    if (items.length === 0) {
+      picker.innerHTML = '<p class="empty-hint" style="grid-column:1/-1;margin:6px">Belum ada panel di folder Aset Manga.</p>';
+    } else {
+      for (const it of items) {
+        const key = typeof normalizeAssetKey === "function" ? normalizeAssetKey(it.url) : it.url;
+        const useUrl = it.hdUrl || (typeof hdPanelMap !== "undefined" ? hdPanelMap.get(key) : null) || it.url;
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "outro-asset-thumb" + (draftConfig?.bgUrl === useUrl ? " active" : "");
+        btn.innerHTML = `<img src="${escapeHtml(useUrl)}" alt="" loading="lazy" /><span>${escapeHtml(it.name || "Panel")}</span>`;
+        btn.addEventListener("click", () => {
+          if (!draftConfig) return;
+          draftConfig.bgType = "custom";
+          draftConfig.bgUrl = useUrl;
+          draftConfig.bgName = it.name || "Panel Manga";
+          setChipGroupActive("outroBgTypeChips", "bgtype", "custom");
+          const bgLbl = document.getElementById("outroBgNameLbl");
+          if (bgLbl) { bgLbl.textContent = `Latar aktif: ${draftConfig.bgName}`; bgLbl.hidden = false; }
+          picker.hidden = true;
+          const img = preloadImage(useUrl);
+          if (img) img.addEventListener("load", () => renderModalPreview(), { once: true });
+          renderModalPreview();
+        });
+        picker.appendChild(btn);
+      }
+    }
+    picker.hidden = false;
+  });
+
+  // Upload Custom Font -> fonts/ via /api/upload-font (permanen lintas refresh!)
+  const handleFontUpload = async e => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file || !draftConfig) return;
+    try {
+      const res = await fetch(`/api/upload-font?name=${encodeURIComponent(file.name)}`, {
+        method: "POST",
+        body: file
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Gagal upload font.");
+      await loadCustomFonts(data.fonts || []);
+      draftConfig.fontFamily = data.name;
+      syncOutroFontSelects();
+      refreshModalWarningsAndDur();
+      renderModalPreview();
+      showToast(`Font "${data.name}" disimpan ke folder fonts/!`);
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  };
+  document.getElementById("omFontUploadLong")?.addEventListener("change", handleFontUpload);
+  document.getElementById("omFontUploadShorts")?.addEventListener("change", handleFontUpload);
+
+  // Daftar Member Global Tools
+  const omMembersEl = document.getElementById("omMembersText");
+  omMembersEl?.addEventListener("input", e => {
+    draftMembersText = e.target.value;
+    refreshModalWarningsAndDur();
+    renderModalPreview();
+  });
+  document.getElementById("omMemSortBtn")?.addEventListener("click", () => {
+    const list = engine.parseMembersList(draftMembersText).sort((a, b) => a.localeCompare(b, "id", { sensitivity: "base" }));
+    draftMembersText = list.join("\n");
+    omMembersEl.value = draftMembersText;
+    refreshModalWarningsAndDur();
+    renderModalPreview();
+  });
+  document.getElementById("omMemDedupBtn")?.addEventListener("click", () => {
+    const seen = new Set();
+    const uniq = [];
+    for (const name of engine.parseMembersList(draftMembersText)) {
+      const k = name.toLowerCase();
+      if (!seen.has(k)) { seen.add(k); uniq.push(name); }
+    }
+    draftMembersText = uniq.join("\n");
+    omMembersEl.value = draftMembersText;
+    refreshModalWarningsAndDur();
+    renderModalPreview();
+  });
+  document.getElementById("omMemCleanBtn")?.addEventListener("click", () => {
+    draftMembersText = engine.parseMembersList(draftMembersText).join("\n");
+    omMembersEl.value = draftMembersText;
+    refreshModalWarningsAndDur();
+    renderModalPreview();
+  });
+  document.getElementById("omMemFileInput")?.addEventListener("change", e => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const list = String(reader.result || "").split(/\r?\n|,/).map(s => s.trim()).filter(Boolean);
+      if (!list.length) return showToast("File teks kosong / tidak ada nama.", true);
+      draftMembersText = list.join("\n");
+      omMembersEl.value = draftMembersText;
+      refreshModalWarningsAndDur();
+      renderModalPreview();
+      showToast(`${list.length} nama diimpor dari ${file.name}`);
+    };
+    reader.readAsText(file);
+  });
+
+  // Apply & Persist (tangkap snapshot draft SEBELUM await agar Batal/Escape di tengah save tidak merusak outroConfig)
+  document.getElementById("outroModalApplyBtn")?.addEventListener("click", async () => {
+    const clip = project.imageClips.find(c => c.id === modalClipId);
+    if (!clip || !draftConfig) return closeOutroModal();
+    if (!membersLoaded) {
+      return showToast("Daftar member belum selesai dimuat, coba sebentar lagi.", true);
+    }
+    const mySession = outroModalSession;
+    const savedMode = draftMode;
+    const savedCfg = engine.sanitizeConfig(JSON.parse(JSON.stringify(draftConfig)), savedMode);
+    const cleanMembers = engine.parseMembersList(draftMembersText);
+    pushUndo();
+    await persistGlobalMembers(cleanMembers);
+    if (mySession !== outroModalSession) return;
+    const latestClip = project.imageClips.find(c => c.id === clip.id);
+    if (!latestClip) return closeOutroModal();
+    latestClip.outroConfig = savedCfg;
+    if (latestClip.mediaType === "outro") preloadOutroClipAssets(latestClip);
+    recalcAllOutroDurations();
+    engine.clearCaches();
+    closeOutroModal();
+    syncInspector();
+    renderTimeline();
+    renderPreview();
+    saveProjectState(true);
+    showToast(`Pengaturan & ${cleanMembers.length} member tersimpan!`);
+  });
+
+  // Load global members from members.json at startup
+  loadGlobalMembers();
 })();
 
 // =====================================================================
@@ -6746,7 +8265,7 @@ if (shutdownServerBtn) {
   }
 
   panel.querySelectorAll('input[type="number"]').forEach(inp => {
-    if (inp.closest(".num-stepper")) return;
+    if (inp.disabled || inp.closest(".num-stepper")) return;
     const isCompact = inp.classList.contains("num-sm") || Boolean(inp.closest(".control-row"));
     const wrap = document.createElement("div");
     wrap.className = "num-stepper" + (isCompact ? " compact" : "");

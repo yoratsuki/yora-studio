@@ -15,6 +15,7 @@ const TOOLS_DIR = path.join(__dirname, "tools");
 const HD_CACHE_DIR = path.join(__dirname, "hd_cache");
 const CONFIG_PATH = path.join(__dirname, "config.json");
 const AUTOSAVE_PATH = path.join(__dirname, "autosave_project.json");
+const MEMBERS_PATH = path.join(__dirname, "members.json");
 
 fs.mkdirSync(FONTS_DIR, { recursive: true });
 fs.mkdirSync(MEDIA_DIR, { recursive: true });
@@ -101,24 +102,36 @@ function readRawBody(req, maxBytes = 100 * 1024 * 1024) {
   });
 }
 
-function streamRequestToFile(req, destPath, maxBytes = 2 * 1024 * 1024 * 1024) {
+function streamRequestToFile(req, destPath, maxBytes = 2 * 1024 * 1024 * 1024, limitLabel = "2 GB") {
   return new Promise((resolve, reject) => {
     const ws = fs.createWriteStream(destPath);
     let size = 0;
     let settled = false;
+    let oversized = false;
+    const cleanupFile = () => {
+      try { if (fs.existsSync(destPath)) fs.unlinkSync(destPath); } catch (_) {}
+    };
     const fail = (err) => {
       if (settled) return;
       settled = true;
+      try { req.unpipe(ws); } catch (_) {}
       try { ws.destroy(); } catch (_) {}
-      try { if (fs.existsSync(destPath)) fs.unlinkSync(destPath); } catch (_) {}
+      cleanupFile();
       reject(err);
     };
     req.on("data", chunk => {
+      if (settled || oversized) return;
       size += chunk.length;
       if (size > maxBytes) {
-        req.destroy();
-        fail(new Error("Ukuran file melebihi batas 2 GB."));
+        oversized = true;
+        const err = new Error(`Ukuran file melebihi batas ${limitLabel}.`);
+        err.statusCode = 413;
+        fail(err);
       }
+    });
+    req.on("aborted", () => fail(new Error("Upload dibatalkan sebelum selesai.")));
+    req.on("close", () => {
+      if (!settled && !req.complete) fail(new Error("Koneksi terputus saat upload."));
     });
     req.on("error", fail);
     ws.on("error", fail);
@@ -131,16 +144,55 @@ function streamRequestToFile(req, destPath, maxBytes = 2 * 1024 * 1024 * 1024) {
   });
 }
 
+function safeDecodeParam(raw) {
+  try { return decodeURIComponent(raw); } catch (_) { return null; }
+}
+
+function atomicWriteJson(filePath, data) {
+  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.${crypto.randomBytes(4).toString("hex")}.tmp`;
+  try {
+    fs.writeFileSync(tmpPath, JSON.stringify(data, null, 2), "utf8");
+    fs.renameSync(tmpPath, filePath);
+  } catch (err) {
+    try { if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath); } catch (_) {}
+    throw err;
+  }
+}
+
+function isTrustedOrigin(req) {
+  const origin = req.headers.origin;
+  if (!origin) return true;
+  try {
+    const u = new URL(origin);
+    const portStr = String(u.port || (u.protocol === "https:" ? 443 : 80));
+    return (u.hostname === "127.0.0.1" || u.hostname === "localhost") && portStr === String(PORT);
+  } catch (_) {
+    return false;
+  }
+}
+
+const ALLOWED_MEDIA_UPLOAD_RE = /\.(png|jpe?g|webp|gif|mp3|wav|m4a|aac|ogg|flac|mp4|webm|mov|mkv|m4v|avi)$/i;
+
 async function readJsonBody(req) {
   const buf = await readRawBody(req);
   const raw = buf.toString("utf-8");
-  return raw ? JSON.parse(raw) : {};
+  if (!raw) return {};
+  try {
+    return JSON.parse(raw);
+  } catch (_) {
+    const err = new Error("Payload JSON tidak valid.");
+    err.statusCode = 400;
+    throw err;
+  }
 }
 
 function openFolderInOS(dirPath) {
-  if (process.platform === "win32") exec(`explorer "${dirPath}"`);
-  else if (process.platform === "darwin") exec(`open "${dirPath}"`);
-  else exec(`xdg-open "${dirPath}"`);
+  const cmd = process.platform === "win32" ? "explorer" : (process.platform === "darwin" ? "open" : "xdg-open");
+  try {
+    const child = spawn(cmd, [String(dirPath)], { detached: true, stdio: "ignore" });
+    child.on("error", () => {});
+    child.unref();
+  } catch (_) {}
 }
 
 function parseHdNoise(val) {
@@ -261,7 +313,7 @@ function streamFileWithRange(req, res, filePath, contentType, extraHeaders = {})
   const baseHeaders = {
     "Accept-Ranges": "bytes",
     "Content-Type": contentType,
-    "Access-Control-Allow-Origin": "*",
+    "X-Content-Type-Options": "nosniff",
     "Cache-Control": "no-cache",
     ...extraHeaders
   };
@@ -379,20 +431,28 @@ function getHdCacheFileName(sourcePath, engine, scale, noise) {
 function resolvePanelSourcePath(urlStr, fallbackName = "") {
   const cleanUrl = String(urlStr || "").split("?")[0];
   if (cleanUrl.startsWith("/folder-file/")) {
-    const safe = path.basename(decodeURIComponent(cleanUrl.slice("/folder-file/".length)));
-    const p = path.join(config.panelsFolder, safe);
-    if (fs.existsSync(p)) return p;
+    const dec = safeDecodeParam(cleanUrl.slice("/folder-file/".length));
+    if (dec !== null) {
+      const safe = path.basename(dec);
+      const p = path.join(config.panelsFolder, safe);
+      if (isSafeFileName(safe) && isRegularFile(p)) return p;
+    }
   } else if (cleanUrl.startsWith("/media/")) {
-    const safe = path.basename(decodeURIComponent(cleanUrl.slice("/media/".length)));
-    const p = path.join(MEDIA_DIR, safe);
-    if (fs.existsSync(p)) return p;
+    const dec = safeDecodeParam(cleanUrl.slice("/media/".length));
+    if (dec !== null) {
+      const safe = path.basename(dec);
+      const p = path.join(MEDIA_DIR, safe);
+      if (isSafeFileName(safe) && isRegularFile(p)) return p;
+    }
   }
   if (fallbackName) {
     const safe = path.basename(String(fallbackName));
-    const p1 = path.join(config.panelsFolder, safe);
-    if (fs.existsSync(p1)) return p1;
-    const p2 = path.join(MEDIA_DIR, safe);
-    if (fs.existsSync(p2)) return p2;
+    if (isSafeFileName(safe)) {
+      const p1 = path.join(config.panelsFolder, safe);
+      if (isRegularFile(p1)) return p1;
+      const p2 = path.join(MEDIA_DIR, safe);
+      if (isRegularFile(p2)) return p2;
+    }
   }
   return null;
 }
@@ -928,6 +988,11 @@ const server = http.createServer(async (req, res) => {
     const reqUrl = new URL(req.url, `http://localhost:${PORT}`);
     const pathname = reqUrl.pathname;
 
+    // CSRF / Origin guard untuk semua API mutasi lokal
+    if (pathname.startsWith("/api/") && req.method === "POST" && !isTrustedOrigin(req)) {
+      return sendJson(res, 403, { error: "Origin request tidak diizinkan." });
+    }
+
     // --- API: Info folder, daftar panel, media, & font ---
     if (pathname === "/api/ping" && req.method === "GET") {
       return sendJson(res, 200, { ok: true, app: "Yora Studio" });
@@ -1040,9 +1105,12 @@ const server = http.createServer(async (req, res) => {
       const rawName = reqUrl.searchParams.get("name") || "file.bin";
       const uploadMode = reqUrl.searchParams.get("mode") || "";
       const safeName = path.basename(rawName).replace(/[<>:"/\\|?*]+/g, "_");
-      const finalName = `${Date.now()}_${safeName}`;
+      if (!ALLOWED_MEDIA_UPLOAD_RE.test(safeName)) {
+        return sendJson(res, 400, { error: "Format file media tidak didukung." });
+      }
+      const finalName = `${Date.now()}_${crypto.randomBytes(2).toString("hex")}_${safeName}`;
       const fullOut = path.join(MEDIA_DIR, finalName);
-      const writtenBytes = await streamRequestToFile(req, fullOut, 2 * 1024 * 1024 * 1024);
+      const writtenBytes = await streamRequestToFile(req, fullOut, 2 * 1024 * 1024 * 1024, "2 GB");
       if (writtenBytes === 0) {
         try { fs.unlinkSync(fullOut); } catch (_) {}
         return sendJson(res, 400, { error: "File kosong." });
@@ -1232,6 +1300,9 @@ const server = http.createServer(async (req, res) => {
     // --- API: Auto-Save & Load Project ke File PC (tahan mati listrik & clear cache) ---
     if (pathname === "/api/project/save" && req.method === "POST") {
       const body = await readJsonBody(req);
+      if (!body || typeof body !== "object" || Array.isArray(body)) {
+        return sendJson(res, 400, { error: "Data proyek tidak valid." });
+      }
       const allowClear = reqUrl.searchParams.get("clear") === "1";
       const incomingCount = (body.imageClips?.length || 0) + (body.textClips?.length || 0) + (body.audioClips?.length || 0);
       if (!allowClear && incomingCount === 0 && fs.existsSync(AUTOSAVE_PATH)) {
@@ -1243,9 +1314,7 @@ const server = http.createServer(async (req, res) => {
           }
         } catch (_) {}
       }
-      const tmpAutosave = `${AUTOSAVE_PATH}.tmp`;
-      fs.writeFileSync(tmpAutosave, JSON.stringify(body, null, 2), "utf8");
-      fs.renameSync(tmpAutosave, AUTOSAVE_PATH);
+      atomicWriteJson(AUTOSAVE_PATH, body);
       return sendJson(res, 200, { ok: true, savedAt: new Date().toISOString() });
     }
     if (pathname === "/api/project/load" && req.method === "GET") {
@@ -1256,6 +1325,64 @@ const server = http.createServer(async (req, res) => {
       } catch (_) {
         return sendJson(res, 200, { project: null });
       }
+    }
+
+    // --- API: Daftar Member Global (dipakai bersama di Outro 16:9 & Shorts 9:16) ---
+    if (pathname === "/api/members" && req.method === "GET") {
+      if (!fs.existsSync(MEMBERS_PATH)) {
+        return sendJson(res, 200, { members: [], updatedAt: null });
+      }
+      try {
+        const data = JSON.parse(fs.readFileSync(MEMBERS_PATH, "utf8"));
+        const members = Array.isArray(data.members)
+          ? data.members.map(s => String(s ?? "").trim()).filter(Boolean).slice(0, 2000)
+          : [];
+        return sendJson(res, 200, { members, updatedAt: data.updatedAt || null });
+      } catch (_) {
+        return sendJson(res, 200, { members: [], updatedAt: null });
+      }
+    }
+    if (pathname === "/api/members" && req.method === "POST") {
+      const body = await readJsonBody(req);
+      if (!body || typeof body !== "object" || (!Array.isArray(body.members) && typeof body.members !== "string")) {
+        return sendJson(res, 400, { error: "Payload members wajib berupa array atau teks." });
+      }
+      const rawList = Array.isArray(body.members)
+        ? body.members
+        : body.members.split(/\r?\n/);
+      const members = rawList
+        .map(s => String(s ?? "").trim().slice(0, 200))
+        .filter(Boolean)
+        .slice(0, 2000);
+      const updatedAt = new Date().toISOString();
+      atomicWriteJson(MEMBERS_PATH, { members, updatedAt });
+      return sendJson(res, 200, { ok: true, members, updatedAt });
+    }
+
+    // --- API: Upload custom font (.ttf/.otf/.woff/.woff2) ke folder fonts/ lokal ---
+    if (pathname === "/api/upload-font" && req.method === "POST") {
+      const rawName = reqUrl.searchParams.get("name") || "font.ttf";
+      const safeBase = path.basename(rawName).replace(/[<>:"/\\|?*]+/g, "_");
+      const ext = path.extname(safeBase).toLowerCase();
+      if (!/\.(ttf|otf|woff2?)$/i.test(ext)) {
+        return sendJson(res, 400, { error: "Format font tidak didukung. Gunakan .ttf, .otf, .woff, atau .woff2." });
+      }
+      const stem = path.parse(safeBase).name.replace(/[^\w.-]+/g, "_").replace(/^_+|_+$/g, "") || "CustomFont";
+      const finalFile = `${stem}${ext}`;
+      const fullOut = path.join(FONTS_DIR, finalFile);
+      const written = await streamRequestToFile(req, fullOut, 25 * 1024 * 1024, "25 MB");
+      if (written === 0) {
+        await safeUnlinkFile(fullOut);
+        return sendJson(res, 400, { error: "File font kosong." });
+      }
+      const displayName = path.parse(finalFile).name.replace(/[-_]+/g, " ");
+      return sendJson(res, 200, {
+        ok: true,
+        name: displayName,
+        file: finalFile,
+        url: `/fonts/${encodeURIComponent(finalFile)}`,
+        fonts: listCustomFonts()
+      });
     }
 
     // --- API: Bersihkan file lama di folder media/ biar harddisk tetap lega ---
@@ -1445,7 +1572,7 @@ const server = http.createServer(async (req, res) => {
           await new Promise((resolve, reject) => {
             const onDrain = () => { cleanup(); resolve(); };
             const onErr = (err) => { cleanup(); reject(err); };
-            const onClose = () => { cleanup(); resolve(); };
+            const onClose = () => { cleanup(); reject(new Error("Stream temp H.264 tertutup saat menulis.")); };
             const cleanup = () => {
               ws.removeListener("drain", onDrain);
               ws.removeListener("error", onErr);
@@ -1695,12 +1822,15 @@ const server = http.createServer(async (req, res) => {
 
     // --- Static: HD Cache (AI Panel HD) ---
     if (pathname.startsWith("/hd-cache/")) {
-      const safeName = path.basename(decodeURIComponent(pathname.slice("/hd-cache/".length)));
+      const dec = safeDecodeParam(pathname.slice("/hd-cache/".length));
+      if (dec === null) { res.writeHead(400); return res.end("Bad request"); }
+      const safeName = path.basename(dec);
       const filePath = path.join(HD_CACHE_DIR, safeName);
       if (isSafeFileName(safeName) && isRegularFile(filePath)) {
         const ext = path.extname(filePath).toLowerCase();
         res.writeHead(200, {
           "Content-Type": MIME_TYPES[ext] || "image/png",
+          "X-Content-Type-Options": "nosniff",
           "Cache-Control": "public, max-age=86400"
         });
         return pipeFileStream(fs.createReadStream(filePath), res);
@@ -1711,9 +1841,11 @@ const server = http.createServer(async (req, res) => {
 
     // --- Static: Media & Fonts (dengan dukungan HTTP Range 206 untuk Video Scrubbing) ---
     if (pathname.startsWith("/media/")) {
-      const safeName = path.basename(decodeURIComponent(pathname.slice("/media/".length)));
+      const dec = safeDecodeParam(pathname.slice("/media/".length));
+      if (dec === null) { res.writeHead(400); return res.end("Bad request"); }
+      const safeName = path.basename(dec);
       const filePath = path.join(MEDIA_DIR, safeName);
-      if (isSafeFileName(safeName) && isRegularFile(filePath)) {
+      if (isSafeFileName(safeName) && ALLOWED_MEDIA_UPLOAD_RE.test(safeName) && isRegularFile(filePath)) {
         const ext = path.extname(filePath).toLowerCase();
         return streamFileWithRange(req, res, filePath, MIME_TYPES[ext] || "application/octet-stream");
       }
@@ -1722,11 +1854,16 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (pathname.startsWith("/fonts/")) {
-      const safeName = path.basename(decodeURIComponent(pathname.slice("/fonts/".length)));
+      const dec = safeDecodeParam(pathname.slice("/fonts/".length));
+      if (dec === null) { res.writeHead(400); return res.end("Bad request"); }
+      const safeName = path.basename(dec);
       const filePath = path.join(FONTS_DIR, safeName);
-      if (isSafeFileName(safeName) && isRegularFile(filePath)) {
+      if (isSafeFileName(safeName) && /\.(ttf|otf|woff2?)$/i.test(safeName) && isRegularFile(filePath)) {
         const ext = path.extname(filePath).toLowerCase();
-        res.writeHead(200, { "Content-Type": MIME_TYPES[ext] || "application/octet-stream" });
+        res.writeHead(200, {
+          "Content-Type": MIME_TYPES[ext] || "application/octet-stream",
+          "X-Content-Type-Options": "nosniff"
+        });
         return pipeFileStream(fs.createReadStream(filePath), res);
       }
       res.writeHead(404);
@@ -1734,14 +1871,18 @@ const server = http.createServer(async (req, res) => {
     }
 
     // --- Static: UI Public ---
-    const relPath = pathname === "/" ? "index.html" : pathname.replace(/^\/+/, "");
-    const safeFile = path.normalize(relPath).replace(/^(\.\.(\/|\\|$))+/, "");
-    const fullPath = path.join(PUBLIC_DIR, safeFile);
-    if (isRegularFile(fullPath)) {
+    const rawRel = pathname === "/" ? "index.html" : pathname.replace(/^\/+/, "");
+    const decRel = safeDecodeParam(rawRel);
+    if (decRel === null) { res.writeHead(400); return res.end("Bad request"); }
+    const safeFile = path.normalize(decRel).replace(/^(\.\.(\/|\\|$))+/, "");
+    const fullPath = path.resolve(PUBLIC_DIR, safeFile);
+    if (fullPath.startsWith(PUBLIC_DIR + path.sep) && isRegularFile(fullPath)) {
       const ext = path.extname(fullPath).toLowerCase();
+      const isAssetStatic = ext === ".ico" || safeFile.startsWith(`assets${path.sep}`);
       res.writeHead(200, {
         "Content-Type": MIME_TYPES[ext] || "application/octet-stream",
-        "Cache-Control": ext === ".ico" ? "public, max-age=86400" : "no-store, no-cache, must-revalidate"
+        "X-Content-Type-Options": "nosniff",
+        "Cache-Control": isAssetStatic ? "public, max-age=86400" : "no-store, no-cache, must-revalidate"
       });
       return pipeFileStream(fs.createReadStream(fullPath), res);
     }
@@ -1751,7 +1892,7 @@ const server = http.createServer(async (req, res) => {
   } catch (err) {
     console.error("[ERROR]", err.message);
     if (!res.headersSent) {
-      sendJson(res, 500, { error: err.message || "Terjadi kesalahan di server." });
+      sendJson(res, err.statusCode || 500, { error: err.message || "Terjadi kesalahan di server." });
     } else {
       try { res.end(); } catch (_) {}
     }
@@ -1761,7 +1902,7 @@ const server = http.createServer(async (req, res) => {
 server.requestTimeout = 0;
 server.headersTimeout = 0;
 server.listen(PORT, "127.0.0.1", () => {
-  console.log(`\n  Yora Studio v5.5.7 aktif di: http://localhost:${PORT}`);
+  console.log(`\n  Yora Studio v5.7.0 aktif di: http://localhost:${PORT}`);
   console.log("  Primary Export     : WebCodecs GPU (VideoEncoder H.264 Annex-B -> FFmpeg -c:v copy)");
   console.log(`  Fallback Encoder   : ${MASTER_ENCODER.label} [${MASTER_ENCODER.codec}]`);
   console.log(`  Probe Encoder      : ${ENCODER_PROBE_RESULTS.map(p => `${p.codec}=${p.ok ? "OK" : "SKIP"}`).join(", ")}`);

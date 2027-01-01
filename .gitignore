@@ -1,9 +1,11 @@
 # Data pribadi, auth, & autosave lokal
 config.json
 autosave_project.json
+members.json
 youtube_auth.json
 chrome-profile/
 *.log
+*.tmp
 
 # Media, exports, cache, & folder user
 media/
@@ -14,6 +16,7 @@ saves/
 backups/
 downloads/
 cache_import/
+public/assets/outro-default-bg.jpg
 
 # File media & sementara berukuran besar
 *.mp4
