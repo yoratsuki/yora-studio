@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Yora Studio</title>
   <link rel="icon" type="image/x-icon" href="favicon.ico" />
-  <link rel="stylesheet" href="style.css?v=571" />
+  <link rel="stylesheet" href="style.css?v=573" />
 </head>
 <body data-workspace="long">
   <header class="topbar">
@@ -18,7 +18,7 @@
         </svg>
       </div>
       <div class="brand-stack">
-        <span class="logo">Yora Studio <small class="ver-pill">v5.7.1</small></span>
+        <span class="logo">Yora Studio <small class="ver-pill">v5.7.3</small></span>
         <span id="projectNameLabel" class="proj-name-label" title="Klik untuk ganti nama tampilan proyek">Proyek Aktif</span>
       </div>
     </div>
@@ -1045,17 +1045,35 @@
   <div id="cropModal" class="modal-backdrop" hidden>
     <div class="export-box crop-modal-box">
       <div class="crop-modal-head">
-        <h3>Free Crop Gambar</h3>
-        <span id="cropDimInfo" class="crop-dim-info">Tarik kotak atau sudut untuk potong</span>
+        <div>
+          <h3>Free Crop Gambar</h3>
+          <span class="crop-sub-hint">Klik 2x buat penuh &bull; Tarik sisi/sudut &bull; Enter terapkan</span>
+        </div>
+        <span id="cropDimInfo" class="crop-dim-info">0 × 0 px</span>
+      </div>
+      <div class="crop-ratio-bar" role="group" aria-label="Rasio Crop">
+        <button type="button" class="crop-ratio-chip active" data-cropratio="free">Bebas</button>
+        <button type="button" class="crop-ratio-chip" data-cropratio="16:9">16:9</button>
+        <button type="button" class="crop-ratio-chip" data-cropratio="9:16">9:16</button>
+        <button type="button" class="crop-ratio-chip" data-cropratio="1:1">1:1</button>
+        <button id="cropFullBtn" type="button" class="crop-ratio-chip crop-full-btn" title="Lebarkan crop penuh ke seluruh gambar (atau klik 2x)">Penuh</button>
       </div>
       <div class="crop-canvas-wrap">
         <div id="cropStage" class="crop-stage">
           <img id="cropImg" alt="Crop preview" draggable="false" />
+          <div id="cropDimTop" class="crop-dim"></div>
+          <div id="cropDimBottom" class="crop-dim"></div>
+          <div id="cropDimLeft" class="crop-dim"></div>
+          <div id="cropDimRight" class="crop-dim"></div>
           <div id="cropBox" class="crop-box">
             <div class="crop-grid-v1"></div>
             <div class="crop-grid-v2"></div>
             <div class="crop-grid-h1"></div>
             <div class="crop-grid-h2"></div>
+            <div class="crop-edge t" data-handle="t" title="Tarik atau klik 2x untuk mentok atas"></div>
+            <div class="crop-edge b" data-handle="b" title="Tarik atau klik 2x untuk mentok bawah"></div>
+            <div class="crop-edge l" data-handle="l" title="Tarik atau klik 2x untuk mentok kiri"></div>
+            <div class="crop-edge r" data-handle="r" title="Tarik atau klik 2x untuk mentok kanan"></div>
             <div class="crop-handle tl" data-handle="tl"></div>
             <div class="crop-handle tr" data-handle="tr"></div>
             <div class="crop-handle bl" data-handle="bl"></div>
@@ -1064,7 +1082,7 @@
         </div>
       </div>
       <div class="crop-modal-actions">
-        <button id="cropResetBtn" class="btn small">Reset Crop</button>
+        <button id="cropResetBtn" class="btn small" title="Hapus crop &amp; kembalikan gambar utuh">Hapus Crop</button>
         <div style="display:flex;gap:8px">
           <button id="cropCancelBtn" class="btn small">Batal</button>
           <button id="cropApplyBtn" class="btn primary small">Terapkan Crop</button>
@@ -1434,10 +1452,10 @@
     </div>
   </div>
 
-  <script src="curves.js?v=571"></script>
-  <script src="outro-engine.js?v=571"></script>
-  <script src="renderer.js?v=571"></script>
-  <script src="app.js?v=571"></script>
+  <script src="curves.js?v=573"></script>
+  <script src="outro-engine.js?v=573"></script>
+  <script src="renderer.js?v=573"></script>
+  <script src="app.js?v=573"></script>
   <!-- Global Drag & Drop Overlay -->
   <div id="dropOverlay" class="drop-overlay" hidden>
     <div class="drop-box">

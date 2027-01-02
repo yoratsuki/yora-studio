@@ -60,8 +60,13 @@ const MIME_TYPES = {
   ".png": "image/png",
   ".jpg": "image/jpeg",
   ".jpeg": "image/jpeg",
+  ".jfif": "image/jpeg",
+  ".pjpeg": "image/jpeg",
+  ".pjp": "image/jpeg",
   ".webp": "image/webp",
   ".gif": "image/gif",
+  ".bmp": "image/bmp",
+  ".avif": "image/avif",
   ".mp3": "audio/mpeg",
   ".wav": "audio/wav",
   ".ogg": "audio/ogg",
@@ -82,6 +87,32 @@ const MIME_TYPES = {
 function sendJson(res, status, data) {
   res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
   res.end(JSON.stringify(data));
+}
+
+function sendRejectedJson(req, res, status, data, maxDrainBytes = 20 * 1024 * 1024) {
+  const cl = Number(req.headers["content-length"] || 0);
+  if (req.complete || (Number.isFinite(cl) && cl > maxDrainBytes)) {
+    res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Connection": "close" });
+    res.end(JSON.stringify(data));
+    return;
+  }
+  let drained = 0;
+  let responded = false;
+  const finish = (closeConn = false) => {
+    if (responded || res.headersSent) return;
+    responded = true;
+    const headers = { "Content-Type": "application/json; charset=utf-8" };
+    if (closeConn) headers["Connection"] = "close";
+    res.writeHead(status, headers);
+    res.end(JSON.stringify(data));
+  };
+  req.on("data", chunk => {
+    drained += chunk.length;
+    if (drained > maxDrainBytes) finish(true);
+  });
+  req.once("end", () => finish(false));
+  req.once("error", () => finish(true));
+  req.resume();
 }
 
 function readRawBody(req, maxBytes = 100 * 1024 * 1024) {
@@ -171,7 +202,8 @@ function isTrustedOrigin(req) {
   }
 }
 
-const ALLOWED_MEDIA_UPLOAD_RE = /\.(png|jpe?g|webp|gif|mp3|wav|m4a|aac|ogg|flac|mp4|webm|mov|mkv|m4v|avi)$/i;
+const IMAGE_EXT_RE = /\.(png|jpe?g|jfif|pjpeg|pjp|webp|gif|bmp|avif)$/i;
+const ALLOWED_MEDIA_UPLOAD_RE = /\.(png|jpe?g|jfif|pjpeg|pjp|webp|gif|bmp|avif|mp3|wav|m4a|aac|ogg|flac|mp4|webm|mov|mkv|m4v|avi)$/i;
 
 async function readJsonBody(req) {
   const buf = await readRawBody(req);
@@ -234,7 +266,7 @@ function listImagesInFolder(dirPath, noise = 1) {
   if (!dirPath || !fs.existsSync(dirPath)) return [];
   const hdSet = getHdCacheFileSet();
   return fs.readdirSync(dirPath)
-    .filter(f => /\.(png|jpe?g|webp|gif)$/i.test(f))
+    .filter(f => IMAGE_EXT_RE.test(f))
     .map(name => {
       const fullPath = path.join(dirPath, name);
       let mtimeMs = 0;
@@ -269,7 +301,7 @@ function listMediaFiles(noise = 1) {
   const audios = [];
   const videos = [];
   for (const name of files) {
-    if (/\.(png|jpe?g|webp|gif)$/i.test(name)) {
+    if (IMAGE_EXT_RE.test(name)) {
       const hdUrl = findExistingHdUrl(path.join(MEDIA_DIR, name), hdSet, noise);
       const item = { name, url: `/media/${encodeURIComponent(name)}` };
       if (hdUrl) item.hdUrl = hdUrl;
@@ -1106,7 +1138,9 @@ const server = http.createServer(async (req, res) => {
       const uploadMode = reqUrl.searchParams.get("mode") || "";
       const safeName = path.basename(rawName).replace(/[<>:"/\\|?*]+/g, "_");
       if (!ALLOWED_MEDIA_UPLOAD_RE.test(safeName)) {
-        return sendJson(res, 400, { error: "Format file media tidak didukung." });
+        return sendRejectedJson(req, res, 400, {
+          error: `Format file "${safeName}" tidak didukung. Gunakan PNG/JPG/JFIF/WEBP/GIF/BMP/AVIF, MP4/WEBM/MOV/MKV, atau MP3/WAV/M4A.`
+        });
       }
       const finalName = `${Date.now()}_${crypto.randomBytes(2).toString("hex")}_${safeName}`;
       const fullOut = path.join(MEDIA_DIR, finalName);
@@ -1902,7 +1936,7 @@ const server = http.createServer(async (req, res) => {
 server.requestTimeout = 0;
 server.headersTimeout = 0;
 server.listen(PORT, "127.0.0.1", () => {
-  console.log(`\n  Yora Studio v5.7.1 aktif di: http://localhost:${PORT}`);
+  console.log(`\n  Yora Studio v5.7.3 aktif di: http://localhost:${PORT}`);
   console.log("  Primary Export     : WebCodecs GPU (VideoEncoder H.264 Annex-B -> FFmpeg -c:v copy)");
   console.log(`  Fallback Encoder   : ${MASTER_ENCODER.label} [${MASTER_ENCODER.codec}]`);
   console.log(`  Probe Encoder      : ${ENCODER_PROBE_RESULTS.map(p => `${p.codec}=${p.ok ? "OK" : "SKIP"}`).join(", ")}`);

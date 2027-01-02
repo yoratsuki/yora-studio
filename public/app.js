@@ -1,4 +1,4 @@
-// Yora Studio v5.7.1 — Timeline, Live Preview, Web Audio Sync & FFmpeg Export
+// Yora Studio v5.7.3 — Timeline, Live Preview, Web Audio Sync & FFmpeg Export
 function escapeHtml(str) {
   return String(str ?? "")
     .replace(/&/g, "&amp;")
@@ -1352,16 +1352,44 @@ if (hdSetupBtn) {
 }
 
 imageUploadInput.addEventListener("change", async e => {
-  for (const file of e.target.files) {
-    const res = await fetch(`/api/upload-media?name=${encodeURIComponent(file.name)}`, {
-      method: "POST",
-      body: file
-    });
-    const data = await res.json();
-    if (res.ok) addImageClip({ name: data.displayName, url: data.url });
+  const files = Array.from(e.target.files || []);
+  if (!files.length) return;
+  let okCount = 0;
+  const failMsgs = [];
+  let lastAddedStart = null;
+  try {
+    for (const file of files) {
+      try {
+        const res = await fetch(`/api/upload-media?name=${encodeURIComponent(file.name)}`, {
+          method: "POST",
+          body: file
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          failMsgs.push(data.error || `${file.name}: gagal diimpor (${res.status})`);
+          continue;
+        }
+        const beforeCount = project.imageClips.length;
+        addImageClip({ name: data.displayName, url: data.url });
+        if (project.imageClips.length > beforeCount) {
+          lastAddedStart = project.imageClips[project.imageClips.length - 1].start;
+        }
+        okCount++;
+      } catch (err) {
+        failMsgs.push(`${file.name}: ${err.message || "gagal upload"}`);
+      }
+    }
+    await refreshWorkspace();
+    if (okCount > 0 && failMsgs.length === 0) {
+      const posInfo = (okCount === 1 && lastAddedStart !== null) ? ` di ${formatTime(lastAddedStart)}` : "";
+      showToast(`${okCount} gambar masuk Timeline${posInfo}!`, false, 2000);
+    } else if (failMsgs.length > 0) {
+      const okPrefix = okCount > 0 ? `${okCount} berhasil, ` : "";
+      showToast(`${okPrefix}Gagal impor: ${failMsgs[0]}`, true, 4800);
+    }
+  } finally {
+    e.target.value = "";
   }
-  await refreshWorkspace();
-  e.target.value = "";
 });
 
 // --- Tambah Klip ke Timeline ---
@@ -5876,7 +5904,10 @@ window.addEventListener("keydown", e => {
     return;
   }
 
-  // Escape menutup modal kurva / outro / konfirmasi export
+  // Escape menutup modal kurva / outro / konfirmasi export / crop
+  if (typeof handleCropKeydown === "function" && handleCropKeydown(e)) {
+    return;
+  }
   const outroModalEl = document.getElementById("outroModal");
   if (e.key === "Escape" && outroModalEl && !outroModalEl.hidden) {
     e.preventDefault();
@@ -6555,14 +6586,22 @@ if (moreMenuBtn && moreMenuDrop) {
   window.addEventListener("resize", () => { moreMenuDrop.hidden = true; });
 }
 
-// --- Free Crop Gambar (Zero-Lag Pure CSS/DOM Overlay, Non-destruktif per-klip) ---
+// --- Free Crop Gambar (Ringan 4-Strip Dimmer, 8 Handle, DblClick Full, Ratio Lock & Keyboard, Non-destruktif) ---
 const cropModal = document.getElementById("cropModal");
 const cropStage = document.getElementById("cropStage");
 const cropImgEl = document.getElementById("cropImg");
 const cropBoxEl = document.getElementById("cropBox");
+const cropDimTop = document.getElementById("cropDimTop");
+const cropDimBottom = document.getElementById("cropDimBottom");
+const cropDimLeft = document.getElementById("cropDimLeft");
+const cropDimRight = document.getElementById("cropDimRight");
 const cropDimInfo = document.getElementById("cropDimInfo");
+const cropRatioChips = Array.from(document.querySelectorAll(".crop-ratio-chip[data-cropratio]"));
+const cropFullBtn = document.getElementById("cropFullBtn");
 let cropState = null;
+let cropRatioMode = "free"; // "free" | "16:9" | "9:16" | "1:1"
 
+const CROP_RATIO_VALUES = { "16:9": 16 / 9, "9:16": 9 / 16, "1:1": 1 };
 let cropRafPending = false;
 function scheduleDrawCrop() {
   if (cropRafPending) return;
@@ -6573,30 +6612,161 @@ function scheduleDrawCrop() {
   });
 }
 
+function setCropRatioMode(mode) {
+  cropRatioMode = mode || "free";
+  for (const ch of cropRatioChips) {
+    ch.classList.toggle("active", ch.dataset.cropratio === cropRatioMode);
+  }
+}
+
 function renderCropBox() {
   if (!cropState) return;
   const { img, box } = cropState;
-  cropBoxEl.style.left = `${(box.x * 100).toFixed(3)}%`;
-  cropBoxEl.style.top = `${(box.y * 100).toFixed(3)}%`;
-  cropBoxEl.style.width = `${(box.w * 100).toFixed(3)}%`;
-  cropBoxEl.style.height = `${(box.h * 100).toFixed(3)}%`;
-  cropDimInfo.textContent = `${Math.round(box.w * img.naturalWidth)} × ${Math.round(box.h * img.naturalHeight)} px`;
+  const l = box.x * 100;
+  const t = box.y * 100;
+  const w = box.w * 100;
+  const h = box.h * 100;
+  const r = Math.min(100, l + w);
+  const b = Math.min(100, t + h);
+
+  cropBoxEl.style.left = `${l.toFixed(3)}%`;
+  cropBoxEl.style.top = `${t.toFixed(3)}%`;
+  cropBoxEl.style.width = `${w.toFixed(3)}%`;
+  cropBoxEl.style.height = `${h.toFixed(3)}%`;
+
+  // 4 strip dimmer solid super ringan (gantikan box-shadow 9999px)
+  if (cropDimTop) {
+    cropDimTop.style.left = "0"; cropDimTop.style.right = "0";
+    cropDimTop.style.top = "0"; cropDimTop.style.height = `${t.toFixed(3)}%`;
+  }
+  if (cropDimBottom) {
+    cropDimBottom.style.left = "0"; cropDimBottom.style.right = "0";
+    cropDimBottom.style.top = `${b.toFixed(3)}%`; cropDimBottom.style.bottom = "0";
+  }
+  if (cropDimLeft) {
+    cropDimLeft.style.left = "0"; cropDimLeft.style.width = `${l.toFixed(3)}%`;
+    cropDimLeft.style.top = `${t.toFixed(3)}%`; cropDimLeft.style.height = `${h.toFixed(3)}%`;
+  }
+  if (cropDimRight) {
+    cropDimRight.style.left = `${r.toFixed(3)}%`; cropDimRight.style.right = "0";
+    cropDimRight.style.top = `${t.toFixed(3)}%`; cropDimRight.style.height = `${h.toFixed(3)}%`;
+  }
+
+  const pxW = Math.round(box.w * img.naturalWidth);
+  const pxH = Math.round(box.h * img.naturalHeight);
+  const areaPct = Math.round(box.w * box.h * 100);
+  cropDimInfo.textContent = `${pxW} × ${pxH} px • ${areaPct}%`;
+}
+
+function closeCropModal() {
+  cropModal.hidden = true;
+  cropStage.classList.remove("is-dragging");
+  cropState = null;
+  cropImgEl.src = ""; // Lepas RAM snapshot video / decoded image segera
+}
+
+function expandCropFull() {
+  if (!cropState) return;
+  cropState.box.x = 0;
+  cropState.box.y = 0;
+  cropState.box.w = 1;
+  cropState.box.h = 1;
+  setCropRatioMode("free");
+  renderCropBox();
+  showToast("Crop dilebarkan penuh (100%)", false, 900);
+}
+
+function fitCropBoxToRatio(targetPxRatio) {
+  if (!cropState) return;
+  const { img, box } = cropState;
+  const natAR = img.naturalWidth / Math.max(1, img.naturalHeight);
+  const normAR = targetPxRatio / natAR; // normW / normH
+  const cx = box.x + box.w / 2;
+  const cy = box.y + box.h / 2;
+  let w = box.w;
+  let h = w / normAR;
+  if (h > 1) { h = 1; w = h * normAR; }
+  if (w > 1) { w = 1; h = w / normAR; }
+  box.w = Math.max(0.04, Math.min(1, w));
+  box.h = Math.max(0.04, Math.min(1, h));
+  box.x = Math.max(0, Math.min(1 - box.w, cx - box.w / 2));
+  box.y = Math.max(0, Math.min(1 - box.h, cy - box.h / 2));
+  renderCropBox();
+}
+
+function applyCropModal() {
+  if (!cropState) return;
+  pushUndo();
+  const b = cropState.box;
+  if (b.x <= 0.005 && b.y <= 0.005 && b.w >= 0.99 && b.h >= 0.99) {
+    cropState.clip.crop = null;
+  } else {
+    cropState.clip.crop = {
+      x: Number(b.x.toFixed(4)),
+      y: Number(b.y.toFixed(4)),
+      w: Number(b.w.toFixed(4)),
+      h: Number(b.h.toFixed(4))
+    };
+  }
+  closeCropModal();
+  syncInspector();
+  renderPreview();
+  saveProjectState(true);
+  showToast("Crop diterapkan", false, 900);
+}
+
+function handleCropKeydown(e) {
+  if (!cropModal || cropModal.hidden || !cropState) return false;
+  const k = e.key;
+  if (k === "Escape") {
+    e.preventDefault();
+    closeCropModal();
+    return true;
+  }
+  if (k === "Enter") {
+    e.preventDefault();
+    applyCropModal();
+    return true;
+  }
+  if (k.toLowerCase() === "r" && !e.ctrlKey && !e.metaKey) {
+    e.preventDefault();
+    expandCropFull();
+    return true;
+  }
+  if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(k)) {
+    e.preventDefault();
+    const stepPx = e.shiftKey ? 10 : 2;
+    const dx = k === "ArrowLeft" ? -stepPx : (k === "ArrowRight" ? stepPx : 0);
+    const dy = k === "ArrowUp" ? -stepPx : (k === "ArrowDown" ? stepPx : 0);
+    const b = cropState.box;
+    const nx = dx / Math.max(1, cropState.img.naturalWidth);
+    const ny = dy / Math.max(1, cropState.img.naturalHeight);
+    b.x = Math.max(0, Math.min(1 - b.w, b.x + nx));
+    b.y = Math.max(0, Math.min(1 - b.h, b.y + ny));
+    scheduleDrawCrop();
+    return true;
+  }
+  return false;
 }
 
 function openCropModal() {
   const clip = getSelectedClip();
   if (!clip || selected.type !== "image") return;
+  setCropRatioMode("free");
   if (clip.mediaType === "video") {
     const vid = imageCache.get(getVideoCacheKey(clip)) || imageCache.get(clip.url);
     if (!vid || !vid.videoWidth || !vid.videoHeight) {
       return showToast("Geser playhead ke atas klip video dulu biar frame-nya termuat.", true);
     }
+    // Downscale preview snapshot max 1280px agar buka modal instan & hemat RAM
+    const scale = Math.min(1, 1280 / Math.max(vid.videoWidth, vid.videoHeight));
     const snap = document.createElement("canvas");
-    snap.width = vid.videoWidth;
-    snap.height = vid.videoHeight;
+    snap.width = Math.max(16, Math.round(vid.videoWidth * scale));
+    snap.height = Math.max(16, Math.round(vid.videoHeight * scale));
     snap.getContext("2d").drawImage(vid, 0, 0, snap.width, snap.height);
-    cropImgEl.src = snap.toDataURL("image/jpeg", 0.9);
+    cropImgEl.src = snap.toDataURL("image/jpeg", 0.85);
     const initBox = clip.crop ? { ...clip.crop } : { x: 0.08, y: 0.08, w: 0.84, h: 0.84 };
+    if (document.activeElement && typeof document.activeElement.blur === "function") document.activeElement.blur();
     cropState = { clip, img: { naturalWidth: vid.videoWidth, naturalHeight: vid.videoHeight }, box: initBox };
     cropModal.hidden = false;
     renderCropBox();
@@ -6605,6 +6775,7 @@ function openCropModal() {
   const img = imageCache.get(clip.url);
   if (!img || !img.complete || !img.naturalWidth) return showToast("Gambar belum selesai dimuat.", true);
 
+  if (document.activeElement && typeof document.activeElement.blur === "function") document.activeElement.blur();
   cropImgEl.src = img.src;
   const initBox = clip.crop ? { ...clip.crop } : { x: 0.08, y: 0.08, w: 0.84, h: 0.84 };
   cropState = { clip, img, box: initBox };
@@ -6612,11 +6783,40 @@ function openCropModal() {
   renderCropBox();
 }
 
-cropStage.addEventListener("mousedown", e => {
+cropRatioChips.forEach(chip => {
+  chip.addEventListener("click", () => {
+    if (!cropState) return;
+    const mode = chip.dataset.cropratio;
+    setCropRatioMode(mode);
+    if (CROP_RATIO_VALUES[mode]) fitCropBoxToRatio(CROP_RATIO_VALUES[mode]);
+  });
+});
+if (cropFullBtn) cropFullBtn.addEventListener("click", expandCropFull);
+
+// Klik 2x: pada sisi tertentu -> mentok ke tepi itu; pada kotak/area gambar -> lebar penuh 100%
+cropStage.addEventListener("dblclick", e => {
   if (!cropState) return;
+  e.preventDefault();
+  const h = e.target?.dataset?.handle;
+  const b = cropState.box;
+  if (h === "t") { b.h += b.y; b.y = 0; setCropRatioMode("free"); renderCropBox(); return; }
+  if (h === "b") { b.h = 1 - b.y; setCropRatioMode("free"); renderCropBox(); return; }
+  if (h === "l") { b.w += b.x; b.x = 0; setCropRatioMode("free"); renderCropBox(); return; }
+  if (h === "r") { b.w = 1 - b.x; setCropRatioMode("free"); renderCropBox(); return; }
+  expandCropFull();
+});
+
+cropStage.addEventListener("pointerdown", e => {
+  if (!cropState || e.button !== 0) return;
   e.preventDefault();
   const rect = cropStage.getBoundingClientRect();
   if (rect.width <= 0 || rect.height <= 0) return;
+
+  // Jangan langsung setPointerCapture agar click/dblclick pada edge handle tidak di-retarget ke cropStage
+  let pointerCaptured = false;
+  const downClientX = e.clientX;
+  const downClientY = e.clientY;
+  cropStage.classList.add("is-dragging");
 
   const toNorm = ev => ({
     nx: Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width)),
@@ -6633,73 +6833,124 @@ cropStage.addEventListener("mousedown", e => {
   const startX = p.nx;
   const startY = p.ny;
   const sb = { ...b };
+  const natAR = cropState.img.naturalWidth / Math.max(1, cropState.img.naturalHeight);
+  const startNormAR = sb.w / Math.max(0.001, sb.h);
+  const minS = 0.04;
+  const snapTolX = 8 / Math.max(1, rect.width);
+  const snapTolY = 8 / Math.max(1, rect.height);
+  const isCorner = ["tl", "tr", "bl", "br"].includes(mode);
+  const isSingleEdge = ["t", "b", "l", "r"].includes(mode);
 
   const onMove = mv => {
+    if (!pointerCaptured && Math.hypot(mv.clientX - downClientX, mv.clientY - downClientY) >= 2) {
+      pointerCaptured = true;
+      try { cropStage.setPointerCapture(e.pointerId); } catch (_) {}
+    }
     const cur = toNorm(mv);
     const dx = cur.nx - startX;
     const dy = cur.ny - startY;
-    const minS = 0.04;
+
     if (mode === "move") {
-      b.x = Math.max(0, Math.min(1 - sb.w, sb.x + dx));
-      b.y = Math.max(0, Math.min(1 - sb.h, sb.y + dy));
+      let nx = sb.x + dx;
+      let ny = sb.y + dy;
+      if (!mv.altKey) {
+        if (Math.abs(nx) <= snapTolX) nx = 0;
+        else if (Math.abs(nx + sb.w - 1) <= snapTolX) nx = 1 - sb.w;
+        else if (Math.abs((nx + sb.w / 2) - 0.5) <= snapTolX) nx = 0.5 - sb.w / 2;
+        if (Math.abs(ny) <= snapTolY) ny = 0;
+        else if (Math.abs(ny + sb.h - 1) <= snapTolY) ny = 1 - sb.h;
+        else if (Math.abs((ny + sb.h / 2) - 0.5) <= snapTolY) ny = 0.5 - sb.h / 2;
+      }
+      b.x = Math.max(0, Math.min(1 - sb.w, nx));
+      b.y = Math.max(0, Math.min(1 - sb.h, ny));
     } else if (mode === "new") {
-      const w = Math.max(minS, Math.abs(cur.nx - startX));
-      const h = Math.max(minS, Math.abs(cur.ny - startY));
-      b.x = Math.max(0, Math.min(1 - w, Math.min(startX, cur.nx)));
-      b.y = Math.max(0, Math.min(1 - h, Math.min(startY, cur.ny)));
-      b.w = Math.min(1 - b.x, w);
-      b.h = Math.min(1 - b.y, h);
-    } else {
+      let w = Math.max(minS, Math.abs(cur.nx - startX));
+      let h = Math.max(minS, Math.abs(cur.ny - startY));
+      if (CROP_RATIO_VALUES[cropRatioMode]) {
+        const normAR = CROP_RATIO_VALUES[cropRatioMode] / natAR;
+        if (w / normAR >= h) h = w / normAR;
+        else w = h * normAR;
+      }
+      const x0 = cur.nx >= startX ? startX : startX - w;
+      const y0 = cur.ny >= startY ? startY : startY - h;
+      b.x = Math.max(0, Math.min(1 - minS, x0));
+      b.y = Math.max(0, Math.min(1 - minS, y0));
+      b.w = Math.max(minS, Math.min(1 - b.x, w));
+      b.h = Math.max(minS, Math.min(1 - b.y, h));
+    } else if (isSingleEdge) {
+      if (cropRatioMode !== "free") setCropRatioMode("free");
       let x1 = sb.x, y1 = sb.y, x2 = sb.x + sb.w, y2 = sb.y + sb.h;
-      if (mode.includes("l")) x1 = Math.max(0, Math.min(x2 - minS, cur.nx));
-      if (mode.includes("r")) x2 = Math.min(1, Math.max(x1 + minS, cur.nx));
-      if (mode.includes("t")) y1 = Math.max(0, Math.min(y2 - minS, cur.ny));
-      if (mode.includes("b")) y2 = Math.min(1, Math.max(y1 + minS, cur.ny));
+      let tx = cur.nx;
+      let ty = cur.ny;
+      if (!mv.altKey) {
+        if (tx <= snapTolX) tx = 0; else if (tx >= 1 - snapTolX) tx = 1;
+        if (ty <= snapTolY) ty = 0; else if (ty >= 1 - snapTolY) ty = 1;
+      }
+      if (mode === "l") x1 = Math.max(0, Math.min(x2 - minS, tx));
+      if (mode === "r") x2 = Math.min(1, Math.max(x1 + minS, tx));
+      if (mode === "t") y1 = Math.max(0, Math.min(y2 - minS, ty));
+      if (mode === "b") y2 = Math.min(1, Math.max(y1 + minS, ty));
       b.x = x1; b.y = y1; b.w = x2 - x1; b.h = y2 - y1;
+    } else if (isCorner) {
+      const lockNormAR = CROP_RATIO_VALUES[cropRatioMode]
+        ? (CROP_RATIO_VALUES[cropRatioMode] / natAR)
+        : (mv.shiftKey ? startNormAR : null);
+
+      const anchorX = mode.includes("l") ? sb.x + sb.w : sb.x;
+      const anchorY = mode.includes("t") ? sb.y + sb.h : sb.y;
+      let tx = cur.nx;
+      let ty = cur.ny;
+      if (!mv.altKey) {
+        if (tx <= snapTolX) tx = 0; else if (tx >= 1 - snapTolX) tx = 1;
+        if (ty <= snapTolY) ty = 0; else if (ty >= 1 - snapTolY) ty = 1;
+      }
+      const maxW = mode.includes("l") ? anchorX : (1 - anchorX);
+      const maxH = mode.includes("t") ? anchorY : (1 - anchorY);
+      let w = Math.max(minS, Math.min(maxW, Math.abs(tx - anchorX)));
+      let h = Math.max(minS, Math.min(maxH, Math.abs(ty - anchorY)));
+      if (lockNormAR) {
+        if (w / lockNormAR >= h) h = w / lockNormAR;
+        else w = h * lockNormAR;
+        if (w > maxW) { w = maxW; h = w / lockNormAR; }
+        if (h > maxH) { h = maxH; w = h * lockNormAR; }
+      }
+      b.w = Math.max(minS, w);
+      b.h = Math.max(minS, h);
+      b.x = mode.includes("l") ? (anchorX - b.w) : anchorX;
+      b.y = mode.includes("t") ? (anchorY - b.h) : anchorY;
     }
     scheduleDrawCrop();
   };
+
   const onUp = () => {
-    window.removeEventListener("mousemove", onMove);
-    window.removeEventListener("mouseup", onUp);
+    if (pointerCaptured) {
+      try { cropStage.releasePointerCapture(e.pointerId); } catch (_) {}
+    }
+    cropStage.classList.remove("is-dragging");
+    cropStage.removeEventListener("pointermove", onMove);
+    cropStage.removeEventListener("pointerup", onUp);
+    cropStage.removeEventListener("pointercancel", onUp);
   };
-  window.addEventListener("mousemove", onMove);
-  window.addEventListener("mouseup", onUp);
+  cropStage.addEventListener("pointermove", onMove);
+  cropStage.addEventListener("pointerup", onUp);
+  cropStage.addEventListener("pointercancel", onUp);
 });
 
+cropModal.addEventListener("click", e => {
+  if (e.target === cropModal) closeCropModal();
+});
 document.getElementById("cropImgBtn").addEventListener("click", openCropModal);
-document.getElementById("cropCancelBtn").addEventListener("click", () => { cropModal.hidden = true; cropState = null; });
+document.getElementById("cropCancelBtn").addEventListener("click", closeCropModal);
 document.getElementById("cropResetBtn").addEventListener("click", () => {
   if (!cropState) return;
   pushUndo();
   cropState.clip.crop = null;
-  cropModal.hidden = true;
-  cropState = null;
+  closeCropModal();
   syncInspector();
   renderPreview();
-  showToast("Crop direset", false, 900);
+  showToast("Crop dihapus", false, 900);
 });
-document.getElementById("cropApplyBtn").addEventListener("click", () => {
-  if (!cropState) return;
-  pushUndo();
-  const b = cropState.box;
-  if (b.x <= 0.005 && b.y <= 0.005 && b.w >= 0.99 && b.h >= 0.99) {
-    cropState.clip.crop = null;
-  } else {
-    cropState.clip.crop = {
-      x: Number(b.x.toFixed(4)),
-      y: Number(b.y.toFixed(4)),
-      w: Number(b.w.toFixed(4)),
-      h: Number(b.h.toFixed(4))
-    };
-  }
-  cropModal.hidden = true;
-  cropState = null;
-  syncInspector();
-  renderPreview();
-  saveProjectState(true);
-  showToast("Crop diterapkan", false, 900);
-});
+document.getElementById("cropApplyBtn").addEventListener("click", applyCropModal);
 
 // Auto-refresh Folder Panel real-time via fs.watch SSE (0% polling saat diam!)
 function pulseAutoSyncStatus(labelPrefix = "Tersinkron") {
@@ -6740,7 +6991,7 @@ window.addEventListener("focus", () => {
   const dropOverlay = document.getElementById("dropOverlay");
   let dragDepth = 0;
 
-  const IMG_EXT = /\.(png|jpe?g|webp|gif|bmp|avif)$/i;
+  const IMG_EXT = /\.(png|jpe?g|jfif|pjpeg|pjp|webp|gif|bmp|avif)$/i;
   const AUD_EXT = /\.(mp3|wav|m4a|ogg|aac|flac|opus)$/i;
 
   function isFileDrag(e) {
@@ -6802,6 +7053,7 @@ window.addEventListener("focus", () => {
     let audCount = 0;
     let vidCount = 0;
     let skipCount = 0;
+    const failMsgs = [];
 
     for (const file of files) {
       const isImg = (file.type && file.type.startsWith("image/")) || IMG_EXT.test(file.name);
@@ -6816,8 +7068,11 @@ window.addEventListener("focus", () => {
           method: "POST",
           body: file
         });
-        const data = await res.json();
-        if (!res.ok) continue;
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          failMsgs.push(data.error || `${file.name}: gagal diimpor (${res.status})`);
+          continue;
+        }
         if (isImg) {
           addImageClip({ name: data.displayName, url: data.url });
           imgCount++;
@@ -6830,7 +7085,9 @@ window.addEventListener("focus", () => {
           await addAudioClip({ name: data.name, url: data.url });
           audCount++;
         }
-      } catch (_) {}
+      } catch (err) {
+        failMsgs.push(`${file.name}: ${err.message || "gagal upload"}`);
+      }
     }
 
     if (imgCount > 0 || audCount > 0 || vidCount > 0) {
@@ -6840,9 +7097,15 @@ window.addEventListener("focus", () => {
       if (imgCount) parts.push(`${imgCount} gambar`);
       if (vidCount) parts.push(`${vidCount} video`);
       if (audCount) parts.push(`${audCount} audio`);
-      showToast(`${parts.join(", ")} masuk Timeline!`, false, 1500);
+      if (failMsgs.length > 0) {
+        showToast(`${parts.join(", ")} masuk Timeline (${failMsgs.length} gagal: ${failMsgs[0]})`, true, 4800);
+      } else {
+        showToast(`${parts.join(", ")} masuk Timeline!`, false, 1800);
+      }
+    } else if (failMsgs.length > 0) {
+      showToast(`Gagal impor: ${failMsgs[0]}`, true, 4800);
     } else if (skipCount > 0) {
-      showToast("Format file belum didukung (gunakan PNG/JPG/WEBP, MP4/WEBM/MOV, atau MP3/WAV/M4A).", true);
+      showToast("Format file belum didukung (gunakan PNG/JPG/JFIF/WEBP/GIF/BMP/AVIF, MP4/WEBM/MOV, atau MP3/WAV/M4A).", true, 4200);
     }
   }, true);
 })();
@@ -8139,7 +8402,7 @@ if (shutdownServerBtn) {
         method: "POST",
         body: file
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || "Gagal upload background.");
       draftConfig.bgType = "custom";
       draftConfig.bgUrl = data.url;
